@@ -1,0 +1,1297 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  BarChart2,
+  CandlestickChart,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Database,
+  Filter,
+  Layers,
+  ListOrdered,
+  Lock,
+  Maximize2,
+  Minimize2,
+  ShieldCheck,
+  TrendingUp,
+} from "lucide-react";
+import TradingChart, { Candle, TradeItem } from "@/components/TradingChart";
+import EquityChart from "@/components/EquityChart";
+
+interface AssetConfig {
+  symbol: string;
+  onboard_date?: string;
+  adv_usd_12m?: number;
+  tick_size: number;
+  slippage_bps: number;
+}
+
+interface OverviewPayload {
+  config: {
+    assets: AssetConfig[];
+    timeframes: string[];
+    strategies: { id: string; name: string }[];
+    splits?: {
+      selection_start?: string;
+      selection_end?: string;
+      holdout_start?: string;
+      holdout_end?: string;
+    };
+    costs_and_sizing?: {
+      initial_capital_usd?: number;
+      risk_per_trade_pct?: number;
+      taker_fee_per_side?: number;
+    };
+  };
+  stage0: Record<string, unknown>;
+  funnel_counts: Record<string, unknown>;
+  funnel_rows: Record<string, unknown>[];
+  survivors: Record<string, unknown>[];
+  results: Record<string, unknown>[];
+  ledger: Record<string, unknown>[];
+}
+
+interface SideStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  net_pnl: number;
+  gross_profit: number;
+  gross_loss: number;
+  profit_factor: number;
+  avg_trade: number;
+  avg_win: number;
+  avg_loss: number;
+  win_loss_ratio: number;
+  largest_win: number;
+  largest_loss: number;
+  avg_bars: number;
+  fees: number;
+  funding: number;
+}
+
+interface ChartDataPayload {
+  meta: {
+    strategy: string;
+    symbol: string;
+    timeframe: string;
+    stress: boolean;
+    tick_size: number;
+    slippage_bps: number;
+    taker_fee_pct: number;
+    total_bars: number;
+    buy_and_hold_pct: number;
+    exits_sl: number;
+    exits_tp: number;
+    exits_opp: number;
+    is_sliced: boolean;
+    window_start: number;
+    window_end: number;
+  };
+  metrics: Record<string, number | string | boolean>;
+  summary: {
+    all: SideStats;
+    long: SideStats;
+    short: SideStats;
+  };
+  candles: Candle[];
+  sma50: { time: number; value: number }[];
+  trades: TradeItem[];
+  equity: { time: number; value: number }[];
+}
+
+interface LegacyPayload {
+  strategy: string;
+  tv_1h: Record<string, unknown>[];
+  live_1m: Record<string, unknown>[];
+  yearly_aggregate: Record<string, unknown>[];
+  yearly_live_1m: Record<string, unknown>[];
+  yearly_tv_1h: Record<string, unknown>[];
+}
+
+interface DataAuditPayload {
+  data_quality: Record<string, unknown>[];
+  funding: Record<string, unknown>[];
+  binance_manifest: Record<string, unknown>[];
+}
+
+type TabKey = "overview" | "summary" | "trades" | "funnel" | "yearly" | "data";
+type TradeFilter = "all" | "Long" | "Short" | "win" | "loss";
+
+function fmtUsd(v: unknown, digits = 2): string {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "—";
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+  return `${sign}$${Math.abs(n).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+}
+
+function fmtNum(v: unknown, digits = 2): string {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function fmtPrice(v: unknown, tick = 0.01): string {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "—";
+  const d = tick >= 0.01 ? 2 : tick >= 0.0001 ? 4 : 6;
+  return n.toFixed(d);
+}
+
+function fmtTime(sec: number): string {
+  if (!sec) return "—";
+  return new Date(sec * 1000).toISOString().replace("T", " ").slice(0, 16);
+}
+
+export default function TradingViewQuantPage() {
+  const [overview, setOverview] = useState<OverviewPayload | null>(null);
+  const [chartData, setChartData] = useState<ChartDataPayload | null>(null);
+  const [legacyData, setLegacyData] = useState<LegacyPayload | null>(null);
+  const [dataAudit, setDataAudit] = useState<DataAuditPayload | null>(null);
+
+  const [strategy, setStrategy] = useState<string>("pvo_macd");
+  const [symbol, setSymbol] = useState<string>("BTCUSDT");
+  const [timeframe, setTimeframe] = useState<string>("4h");
+  const [stress, setStress] = useState<boolean>(false);
+
+  const [showMarkers, setShowMarkers] = useState<boolean>(true);
+  const [showSma, setShowSma] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  const [tradeFilter, setTradeFilter] = useState<TradeFilter>("all");
+  const [selectedTradeId, setSelectedTradeId] = useState<number | null>(null);
+  const [centerTime, setCenterTime] = useState<number | null>(null);
+  const [showWatchlist, setShowWatchlist] = useState<boolean>(true);
+
+  const [chartHeightPct, setChartHeightPct] = useState<number>(56);
+  const [testerExpanded, setTesterExpanded] = useState<boolean>(false);
+  const [loadingChart, setLoadingChart] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const centerColRef = useRef<HTMLDivElement | null>(null);
+  const draggingSplit = useRef<boolean>(false);
+
+  // Load overview once
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/overview")
+      .then((r) => {
+        if (!r.ok) throw new Error(`Overview HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d: OverviewPayload) => {
+        if (!cancelled) setOverview(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setErrorMsg(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load chart data on control changes
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingChart(true);
+    setErrorMsg(null);
+    const params = new URLSearchParams({
+      strategy,
+      symbol,
+      timeframe,
+      stress: String(stress),
+    });
+    if (centerTime !== null) {
+      params.set("center_time", String(centerTime));
+    }
+    fetch(`/api/chart-data?${params.toString()}`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Chart data HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d: ChartDataPayload) => {
+        if (!cancelled) {
+          setChartData(d);
+          setLoadingChart(false);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setErrorMsg(String(e));
+          setLoadingChart(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [strategy, symbol, timeframe, stress, centerTime]);
+
+  // Lazy load legacy 1h & yearly when Yearly tab opened or strategy changes while on it
+  useEffect(() => {
+    if (activeTab !== "yearly") return;
+    let cancelled = false;
+    fetch(`/api/legacy-1h/${strategy}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: LegacyPayload | null) => {
+        if (!cancelled && d) setLegacyData(d);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, strategy]);
+
+  // Lazy load data audit once when Data & Ledger tab opened
+  useEffect(() => {
+    if (activeTab !== "data" || dataAudit !== null) return;
+    let cancelled = false;
+    fetch("/api/data-audit")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: DataAuditPayload | null) => {
+        if (!cancelled && d) setDataAudit(d);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, dataAudit]);
+
+  // Reset selected trade & center_time when core market/strategy changes
+  const handleSelectMarket = useCallback(
+    (next: { strategy?: string; symbol?: string; timeframe?: string; stress?: boolean }) => {
+      if (next.strategy !== undefined) setStrategy(next.strategy);
+      if (next.symbol !== undefined) setSymbol(next.symbol);
+      if (next.timeframe !== undefined) setTimeframe(next.timeframe);
+      if (next.stress !== undefined) setStress(next.stress);
+      setSelectedTradeId(null);
+      setCenterTime(null);
+    },
+    []
+  );
+
+  // Drag split handler between Chart and Strategy Tester
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingSplit.current || !centerColRef.current) return;
+      const rect = centerColRef.current.getBoundingClientRect();
+      const relY = e.clientY - rect.top;
+      const pct = Math.max(25, Math.min(82, (relY / rect.height) * 100));
+      setChartHeightPct(pct);
+    };
+    const onUp = () => {
+      draggingSplit.current = false;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const trades = chartData?.trades ?? [];
+
+  const filteredTrades = useMemo(() => {
+    return trades.filter((t) => {
+      if (tradeFilter === "Long") return t.side === "Long";
+      if (tradeFilter === "Short") return t.side === "Short";
+      if (tradeFilter === "win") return t.net_pnl_usd > 0;
+      if (tradeFilter === "loss") return t.net_pnl_usd <= 0;
+      return true;
+    });
+  }, [trades, tradeFilter]);
+
+  const selectedTrade = useMemo(() => {
+    if (selectedTradeId === null) return null;
+    return trades.find((t) => t.id === selectedTradeId) ?? null;
+  }, [trades, selectedTradeId]);
+
+  const selectTrade = useCallback(
+    (tr: TradeItem | null) => {
+      if (!tr) {
+        setSelectedTradeId(null);
+        return;
+      }
+      setSelectedTradeId(tr.id);
+      if (
+        chartData?.meta.is_sliced &&
+        (tr.entry_time < chartData.meta.window_start || tr.exit_time > chartData.meta.window_end)
+      ) {
+        setCenterTime(tr.entry_time);
+      }
+    },
+    [chartData]
+  );
+
+  const stepTrade = useCallback(
+    (delta: number) => {
+      if (trades.length === 0) return;
+      if (selectedTradeId === null) {
+        const idx = delta > 0 ? 0 : trades.length - 1;
+        selectTrade(trades[idx]);
+        return;
+      }
+      const curIdx = trades.findIndex((t) => t.id === selectedTradeId);
+      const nextIdx = Math.max(0, Math.min(trades.length - 1, curIdx + delta));
+      selectTrade(trades[nextIdx]);
+    },
+    [trades, selectedTradeId, selectTrade]
+  );
+
+  // Map results.csv rows for watchlist display
+  const watchlistStats = useMemo(() => {
+    const map = new Map<string, Record<string, unknown>>();
+    for (const r of overview?.results ?? []) {
+      if (r.strategy === strategy && r.timeframe === timeframe) {
+        map.set(String(r.symbol), r);
+      }
+    }
+    return map;
+  }, [overview, strategy, timeframe]);
+
+  const assets = overview?.config?.assets ?? [
+    { symbol: "BTCUSDT", tick_size: 0.1, slippage_bps: 1.5 },
+    { symbol: "ETHUSDT", tick_size: 0.01, slippage_bps: 1.5 },
+    { symbol: "SOLUSDT", tick_size: 0.001, slippage_bps: 2.5 },
+    { symbol: "XRPUSDT", tick_size: 0.0001, slippage_bps: 2.5 },
+    { symbol: "DOGEUSDT", tick_size: 0.00001, slippage_bps: 3.0 },
+    { symbol: "BNBUSDT", tick_size: 0.01, slippage_bps: 2.0 },
+    { symbol: "ADAUSDT", tick_size: 0.0001, slippage_bps: 3.0 },
+    { symbol: "AVAXUSDT", tick_size: 0.001, slippage_bps: 3.0 },
+    { symbol: "LINKUSDT", tick_size: 0.001, slippage_bps: 3.0 },
+    { symbol: "SUIUSDT", tick_size: 0.0001, slippage_bps: 3.0 },
+  ];
+  const timeframes = overview?.config?.timeframes ?? ["5m", "15m", "30m", "45m", "1h", "2h", "4h"];
+  const strategies = overview?.config?.strategies ?? [
+    { id: "force_index", name: "Force Index Divergence Reversal" },
+    { id: "pvo_macd", name: "PVO-MACD Strategy" },
+  ];
+
+  const allStats = chartData?.summary?.all;
+  const longStats = chartData?.summary?.long;
+  const shortStats = chartData?.summary?.short;
+  const metrics = chartData?.metrics ?? {};
+
+  const stage2FunnelCount = (overview?.funnel_counts as Record<string, number> | undefined)?.stage2_gate_pass ?? 0;
+  const stage3SurvivorCount = overview?.survivors?.length ?? 0;
+
+  return (
+    <div className="tv-shell">
+      {/* Top TradingView Supercharts Toolbar */}
+      <header className="tv-topbar">
+        <div className="tv-group">
+          <div style={{ display: "flex", alignItems: "center", gap: 6, paddingRight: 4 }}>
+            <CandlestickChart size={18} color="#2962ff" />
+            <span style={{ fontWeight: 800, fontSize: 13, letterSpacing: "-0.02em" }}>
+              QUANT<span style={{ color: "#2962ff" }}>TV</span>
+            </span>
+          </div>
+
+          <div className="tv-sep" />
+
+          {/* Symbol Dropdown */}
+          <select
+            aria-label="Symbol"
+            className="tv-select mono"
+            style={{ fontWeight: 700 }}
+            value={symbol}
+            onChange={(e) => handleSelectMarket({ symbol: e.target.value })}
+          >
+            {assets.map((a) => (
+              <option key={a.symbol} value={a.symbol}>
+                {a.symbol}.P
+              </option>
+            ))}
+          </select>
+
+          <div className="tv-sep" />
+
+          {/* Timeframe Switcher */}
+          <div className="tv-group" style={{ gap: 2 }}>
+            {timeframes.map((tf) => (
+              <button
+                key={tf}
+                className={`tv-tf-btn ${timeframe === tf ? "active" : ""}`}
+                onClick={() => handleSelectMarket({ timeframe: tf })}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+
+          <div className="tv-sep" />
+
+          {/* Strategy Selector */}
+          <select
+            aria-label="Strategy"
+            className="tv-select"
+            value={strategy}
+            onChange={(e) => handleSelectMarket({ strategy: e.target.value })}
+          >
+            {strategies.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+
+          {/* Overlay toggles */}
+          <button
+            className={`tv-btn ${showMarkers ? "primary" : ""}`}
+            onClick={() => setShowMarkers((v) => !v)}
+            title="Toggle Buy/Sell Trade Markers"
+          >
+            <Crosshair size={13} /> Markers
+          </button>
+          <button
+            className={`tv-btn ${showSma ? "primary" : ""}`}
+            onClick={() => setShowSma((v) => !v)}
+            title="Toggle 50 SMA Overlay"
+          >
+            <TrendingUp size={13} /> SMA 50
+          </button>
+
+          {/* Stress Cost Mode */}
+          <button
+            className={`tv-btn ${stress ? "stress-on" : ""}`}
+            onClick={() => handleSelectMarket({ stress: !stress })}
+            title="Switch between Base (0.045% + 1x slip) and Stress (0.090% + 2x slip)"
+          >
+            {stress ? "Cost: Stress 2x" : "Cost: Base"}
+          </button>
+        </div>
+
+        {/* Right Controls: Trade Stepper + Guards */}
+        <div className="tv-group">
+          <div className="tv-group" style={{ gap: 3 }}>
+            <button
+              className="tv-btn"
+              onClick={() => stepTrade(-1)}
+              disabled={trades.length === 0}
+              title="Previous Trade"
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <span className="mono muted" style={{ fontSize: 11, minWidth: 84, textAlign: "center" }}>
+              {selectedTrade ? `Trade #${selectedTrade.id}/${trades.length}` : `${trades.length} Trades`}
+            </span>
+            <button
+              className="tv-btn"
+              onClick={() => stepTrade(1)}
+              disabled={trades.length === 0}
+              title="Next Trade"
+            >
+              <ChevronRight size={13} />
+            </button>
+            {selectedTrade && (
+              <button className="tv-btn" onClick={() => selectTrade(null)} title="Clear Selected Trade">
+                Reset
+              </button>
+            )}
+          </div>
+
+          <div className="tv-sep" />
+
+          <span className="tv-pill green" title="Lookahead, next-bar open fill, and 1m live parity passed">
+            STAGE 0: PASS
+          </span>
+          <span className="tv-pill amber" title="2024-01-01 to 2025-12-31 locked against selection mining">
+            <Lock size={10} style={{ display: "inline", marginRight: 3 }} />
+            HOLDOUT LOCKED
+          </span>
+          <span className="tv-pill red" title="Strategies passing Stage 2 & Stage 3 out of 14 tested pairs">
+            SURVIVORS: {stage3SurvivorCount} / {overview?.funnel_rows?.length || 14}
+          </span>
+          <button
+            className={`tv-btn ${showWatchlist ? "primary" : ""}`}
+            onClick={() => setShowWatchlist((v) => !v)}
+            title="Toggle Right Watchlist"
+          >
+            Watchlist
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <div className="tv-workspace">
+        {/* Left Drawing / Navigation Icon Rail */}
+        <aside className="tv-rail">
+          <button
+            className={`tv-rail-btn ${showMarkers ? "active" : ""}`}
+            onClick={() => setShowMarkers((v) => !v)}
+            title="Toggle Trade Entry/Exit Markers"
+          >
+            <Crosshair size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${showSma ? "active" : ""}`}
+            onClick={() => setShowSma((v) => !v)}
+            title="Toggle SMA 50 Overlay"
+          >
+            <TrendingUp size={16} />
+          </button>
+          <div style={{ width: 22, height: 1, background: "#2a2e39", margin: "4px 0" }} />
+          <button
+            className={`tv-rail-btn ${activeTab === "overview" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("overview");
+            }}
+            title="Strategy Overview & Equity"
+          >
+            <Activity size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${activeTab === "summary" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("summary");
+            }}
+            title="Performance Summary"
+          >
+            <BarChart2 size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${activeTab === "trades" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("trades");
+            }}
+            title="List of Trades"
+          >
+            <ListOrdered size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${activeTab === "funnel" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("funnel");
+            }}
+            title="Research Funnel (14)"
+          >
+            <Filter size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${activeTab === "yearly" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("yearly");
+            }}
+            title="Yearly & 1h Live Sim"
+          >
+            <Layers size={16} />
+          </button>
+          <button
+            className={`tv-rail-btn ${activeTab === "data" ? "active" : ""}`}
+            onClick={() => {
+              setTesterExpanded(false);
+              setActiveTab("data");
+            }}
+            title="Data Audit & Run Ledger"
+          >
+            <Database size={16} />
+          </button>
+        </aside>
+
+        {/* Center Superchart + Bottom Strategy Tester */}
+        <main className="tv-center" ref={centerColRef}>
+          {/* Interactive Candlestick Chart */}
+          {!testerExpanded && (
+            <div
+              className="tv-chart-area"
+              style={{ height: `${chartHeightPct}%`, flexShrink: 0 }}
+            >
+              {chartData ? (
+                <TradingChart
+                  symbol={chartData.meta.symbol}
+                  timeframe={chartData.meta.timeframe}
+                  strategy={
+                    strategies.find((s) => s.id === chartData.meta.strategy)?.name ??
+                    chartData.meta.strategy
+                  }
+                  candles={chartData.candles}
+                  sma50={chartData.sma50}
+                  trades={chartData.trades}
+                  selectedTrade={selectedTrade}
+                  showMarkers={showMarkers}
+                  showSma={showSma}
+                  tickSize={chartData.meta.tick_size}
+                  onSelectTrade={selectTrade}
+                />
+              ) : (
+                <div
+                  style={{
+                    height: "100%",
+                    display: "grid",
+                    placeItems: "center",
+                    color: "#787b86",
+                  }}
+                >
+                  {errorMsg ? `Error: ${errorMsg}` : "Loading Supercharts backtest engine..."}
+                </div>
+              )}
+
+              {loadingChart && chartData && (
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: 10,
+                    left: 12,
+                    zIndex: 15,
+                    background: "rgba(30,34,45,0.9)",
+                    border: "1px solid #2a2e39",
+                    borderRadius: 4,
+                    padding: "3px 8px",
+                    fontSize: 11,
+                    color: "#7aa2ff",
+                  }}
+                >
+                  Updating {symbol} {timeframe}...
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Drag Splitter Handle */}
+          {!testerExpanded && (
+            <div
+              onMouseDown={() => {
+                draggingSplit.current = true;
+              }}
+              style={{
+                height: 5,
+                cursor: "row-resize",
+                background: "#1e222d",
+                borderBottom: "1px solid #2a2e39",
+                flexShrink: 0,
+              }}
+              title="Drag to resize Chart vs Strategy Tester"
+            />
+          )}
+
+          {/* Bottom Strategy Tester Panel */}
+          <section className="tv-tester">
+            <div className="tv-tester-tabs">
+              <div className="tv-group" style={{ gap: 2 }}>
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 12,
+                    color: "#d1d4dc",
+                    marginRight: 10,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
+                  <ShieldCheck size={14} color="#2962ff" />
+                  Strategy Tester
+                </span>
+                {(
+                  [
+                    ["overview", "Overview"],
+                    ["summary", "Performance Summary"],
+                    ["trades", `List of Trades (${trades.length})`],
+                    ["funnel", `Research Funnel (14)`],
+                    ["yearly", "Yearly & 1h Live Sim"],
+                    ["data", "Data & Ledger"],
+                  ] as [TabKey, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    className={`tv-tab ${activeTab === key ? "active" : ""}`}
+                    onClick={() => setActiveTab(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="tv-group">
+                {chartData?.meta.is_sliced && (
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    Showing {chartData.candles.length.toLocaleString()} /{" "}
+                    {chartData.meta.total_bars.toLocaleString()} bars (click any trade to jump)
+                  </span>
+                )}
+                <button
+                  className="tv-btn"
+                  onClick={() => setTesterExpanded((v) => !v)}
+                  title={testerExpanded ? "Restore Chart" : "Maximize Strategy Tester"}
+                >
+                  {testerExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  {testerExpanded ? "Restore Chart" : "Expand"}
+                </button>
+              </div>
+            </div>
+
+            <div className="tv-tester-body">
+              {/* TAB 1: OVERVIEW */}
+              {activeTab === "overview" && (
+                <div>
+                  <div className="tv-kpi-row">
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Net Profit (Selection)</div>
+                      <div className={`tv-kpi-v ${(allStats?.net_pnl ?? 0) >= 0 ? "pos" : "neg"}`}>
+                        {fmtUsd(allStats?.net_pnl)}
+                      </div>
+                      <div className="tv-kpi-s mono">
+                        {fmtNum(metrics.net_return_pct)}% on $10,000
+                      </div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Total Closed Trades</div>
+                      <div className="tv-kpi-v">{allStats?.trades ?? 0}</div>
+                      <div className="tv-kpi-s mono">
+                        L: {longStats?.trades ?? 0} / S: {shortStats?.trades ?? 0}
+                      </div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Percent Profitable</div>
+                      <div className="tv-kpi-v">{fmtNum(allStats?.win_rate_pct)}%</div>
+                      <div className="tv-kpi-s mono">
+                        {allStats?.wins ?? 0}W / {allStats?.losses ?? 0}L
+                      </div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Profit Factor</div>
+                      <div
+                        className={`tv-kpi-v ${
+                          (allStats?.profit_factor ?? 0) >= 1 ? "pos" : "neg"
+                        }`}
+                      >
+                        {fmtNum(allStats?.profit_factor, 3)}
+                      </div>
+                      <div className="tv-kpi-s mono">
+                        W/L Ratio: {fmtNum(allStats?.win_loss_ratio, 2)}
+                      </div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Max Drawdown</div>
+                      <div className="tv-kpi-v neg">
+                        -{fmtNum(metrics.max_drawdown_pct, 2)}%
+                      </div>
+                      <div className="tv-kpi-s mono">
+                        {fmtUsd(-(Number(metrics.max_drawdown_usd) || 0))}
+                      </div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Avg Trade / Fees+Fund</div>
+                      <div className={`tv-kpi-v ${(allStats?.avg_trade ?? 0) >= 0 ? "pos" : "neg"}`}>
+                        {fmtUsd(allStats?.avg_trade)}
+                      </div>
+                      <div className="tv-kpi-s mono">
+                        Fees: ${fmtNum(allStats?.fees)} | Fund: ${fmtNum(allStats?.funding)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Equity Chart */}
+                  <div
+                    style={{
+                      background: "#181c27",
+                      border: "1px solid #2a2e39",
+                      borderRadius: 6,
+                      padding: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <span style={{ fontWeight: 700 }}>
+                        Equity Curve — {symbol} {timeframe} ({stress ? "Stress 2x Costs" : "Base 0.045% Taker + Slip + Funding"})
+                      </span>
+                      <div className="tv-group mono muted" style={{ fontSize: 11, gap: 12 }}>
+                        <span>SL: {chartData?.meta.exits_sl ?? 0}</span>
+                        <span>TP: {chartData?.meta.exits_tp ?? 0}</span>
+                        <span>Opp: {chartData?.meta.exits_opp ?? 0}</span>
+                        <span>
+                          Buy &amp; Hold:{" "}
+                          <b className={(chartData?.meta.buy_and_hold_pct ?? 0) >= 0 ? "pos" : "neg"}>
+                            {fmtNum(chartData?.meta.buy_and_hold_pct)}%
+                          </b>
+                        </span>
+                      </div>
+                    </div>
+                    {chartData && <EquityChart data={chartData.equity} />}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: PERFORMANCE SUMMARY */}
+              {activeTab === "summary" && allStats && longStats && shortStats && (
+                <div className="tv-table-wrap">
+                  <table className="tv-table">
+                    <thead>
+                      <tr>
+                        <th className="left">TradingView Metric</th>
+                        <th>All Trades</th>
+                        <th>Long</th>
+                        <th>Short</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td className="left">Net Profit</td>
+                        <td className={allStats.net_pnl >= 0 ? "pos" : "neg"}>{fmtUsd(allStats.net_pnl)}</td>
+                        <td className={longStats.net_pnl >= 0 ? "pos" : "neg"}>{fmtUsd(longStats.net_pnl)}</td>
+                        <td className={shortStats.net_pnl >= 0 ? "pos" : "neg"}>{fmtUsd(shortStats.net_pnl)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Gross Profit</td>
+                        <td className="pos">{fmtUsd(allStats.gross_profit)}</td>
+                        <td className="pos">{fmtUsd(longStats.gross_profit)}</td>
+                        <td className="pos">{fmtUsd(shortStats.gross_profit)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Gross Loss</td>
+                        <td className="neg">{fmtUsd(allStats.gross_loss)}</td>
+                        <td className="neg">{fmtUsd(longStats.gross_loss)}</td>
+                        <td className="neg">{fmtUsd(shortStats.gross_loss)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Profit Factor</td>
+                        <td>{fmtNum(allStats.profit_factor, 3)}</td>
+                        <td>{fmtNum(longStats.profit_factor, 3)}</td>
+                        <td>{fmtNum(shortStats.profit_factor, 3)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Total Closed Trades</td>
+                        <td>{allStats.trades}</td>
+                        <td>{longStats.trades}</td>
+                        <td>{shortStats.trades}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Winning / Losing Trades</td>
+                        <td>{allStats.wins} / {allStats.losses}</td>
+                        <td>{longStats.wins} / {longStats.losses}</td>
+                        <td>{shortStats.wins} / {shortStats.losses}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Percent Profitable</td>
+                        <td>{fmtNum(allStats.win_rate_pct)}%</td>
+                        <td>{fmtNum(longStats.win_rate_pct)}%</td>
+                        <td>{fmtNum(shortStats.win_rate_pct)}%</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Avg Trade</td>
+                        <td className={allStats.avg_trade >= 0 ? "pos" : "neg"}>{fmtUsd(allStats.avg_trade)}</td>
+                        <td className={longStats.avg_trade >= 0 ? "pos" : "neg"}>{fmtUsd(longStats.avg_trade)}</td>
+                        <td className={shortStats.avg_trade >= 0 ? "pos" : "neg"}>{fmtUsd(shortStats.avg_trade)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Avg Winning Trade</td>
+                        <td className="pos">{fmtUsd(allStats.avg_win)}</td>
+                        <td className="pos">{fmtUsd(longStats.avg_win)}</td>
+                        <td className="pos">{fmtUsd(shortStats.avg_win)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Avg Losing Trade</td>
+                        <td className="neg">{fmtUsd(allStats.avg_loss)}</td>
+                        <td className="neg">{fmtUsd(longStats.avg_loss)}</td>
+                        <td className="neg">{fmtUsd(shortStats.avg_loss)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Ratio Avg Win / Avg Loss</td>
+                        <td>{fmtNum(allStats.win_loss_ratio, 3)}</td>
+                        <td>{fmtNum(longStats.win_loss_ratio, 3)}</td>
+                        <td>{fmtNum(shortStats.win_loss_ratio, 3)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Largest Winning / Losing Trade</td>
+                        <td>{fmtUsd(allStats.largest_win)} / {fmtUsd(allStats.largest_loss)}</td>
+                        <td>{fmtUsd(longStats.largest_win)} / {fmtUsd(longStats.largest_loss)}</td>
+                        <td>{fmtUsd(shortStats.largest_win)} / {fmtUsd(shortStats.largest_loss)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Avg # Bars in Trades</td>
+                        <td>{fmtNum(allStats.avg_bars, 1)}</td>
+                        <td>{fmtNum(longStats.avg_bars, 1)}</td>
+                        <td>{fmtNum(shortStats.avg_bars, 1)}</td>
+                      </tr>
+                      <tr>
+                        <td className="left">Commission &amp; Funding Paid</td>
+                        <td>${fmtNum(allStats.fees)} / ${fmtNum(allStats.funding)}</td>
+                        <td>${fmtNum(longStats.fees)} / ${fmtNum(longStats.funding)}</td>
+                        <td>${fmtNum(shortStats.fees)} / ${fmtNum(shortStats.funding)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* TAB 3: LIST OF TRADES */}
+              {activeTab === "trades" && (
+                <div>
+                  <div
+                    className="tv-group"
+                    style={{ justifyContent: "space-between", marginBottom: 8 }}
+                  >
+                    <div className="tv-group" style={{ gap: 4 }}>
+                      {(
+                        [
+                          ["all", `All (${trades.length})`],
+                          ["Long", `Long (${longStats?.trades ?? 0})`],
+                          ["Short", `Short (${shortStats?.trades ?? 0})`],
+                          ["win", `Winners (${allStats?.wins ?? 0})`],
+                          ["loss", `Losers (${allStats?.losses ?? 0})`],
+                        ] as [TradeFilter, string][]
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          className={`tv-btn ${tradeFilter === k ? "primary" : ""}`}
+                          onClick={() => setTradeFilter(k)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="muted" style={{ fontSize: 11 }}>
+                      Click any trade row to zoom the candlestick chart to Entry, Exit, SL &amp; TP
+                    </span>
+                  </div>
+
+                  <div className="tv-table-wrap" style={{ maxHeight: 360 }}>
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th>Trade #</th>
+                          <th className="left">Type</th>
+                          <th className="left">Entry Time (UTC)</th>
+                          <th>Entry</th>
+                          <th>SL</th>
+                          <th>TP</th>
+                          <th className="left">Exit Time (UTC)</th>
+                          <th>Exit</th>
+                          <th className="left">Exit Reason</th>
+                          <th>Fees+Fund</th>
+                          <th>Net P&amp;L</th>
+                          <th>Ret %</th>
+                          <th>Cum. P&amp;L</th>
+                          <th>Bars</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredTrades.map((t) => {
+                          const tick = chartData?.meta.tick_size ?? 0.01;
+                          const isSelected = selectedTradeId === t.id;
+                          return (
+                            <tr
+                              key={t.id}
+                              className={`clickable ${isSelected ? "active-row" : ""}`}
+                              onClick={() => selectTrade(t)}
+                            >
+                              <td>#{t.id}</td>
+                              <td className={`left ${t.side === "Long" ? "pos" : "neg"}`}>
+                                {t.side}
+                              </td>
+                              <td className="left">{fmtTime(t.entry_time)}</td>
+                              <td>{fmtPrice(t.entry_price, tick)}</td>
+                              <td>{t.sl_price ? fmtPrice(t.sl_price, tick) : "—"}</td>
+                              <td>{t.tp_price ? fmtPrice(t.tp_price, tick) : "—"}</td>
+                              <td className="left">{fmtTime(t.exit_time)}</td>
+                              <td>{fmtPrice(t.exit_price, tick)}</td>
+                              <td className="left">{t.exit_reason}</td>
+                              <td>${fmtNum(t.fees_usd + t.funding_paid_usd)}</td>
+                              <td className={t.net_pnl_usd >= 0 ? "pos" : "neg"}>
+                                {fmtUsd(t.net_pnl_usd)}
+                              </td>
+                              <td className={t.return_pct >= 0 ? "pos" : "neg"}>
+                                {fmtNum(t.return_pct)}%
+                              </td>
+                              <td className={t.cum_pnl_usd >= 0 ? "pos" : "neg"}>
+                                {fmtUsd(t.cum_pnl_usd)}
+                              </td>
+                              <td>{t.bars_held}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: RESEARCH FUNNEL (14) */}
+              {activeTab === "funnel" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="tv-kpi-row">
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Stage 1 Grid Pairs</div>
+                      <div className="tv-kpi-v">{overview?.funnel_rows?.length ?? 14}</div>
+                      <div className="tv-kpi-s">2 strategies x 7 timeframes</div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Stage 2 Gate Survivors</div>
+                      <div className="tv-kpi-v neg">{stage2FunnelCount} / 14</div>
+                      <div className="tv-kpi-s">Strict C1–C7 out-of-sample criteria</div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Stage 3 Survivors</div>
+                      <div className="tv-kpi-v neg">{stage3SurvivorCount} / 14</div>
+                      <div className="tv-kpi-s">0 strategies advance to Holdout</div>
+                    </div>
+                    <div className="tv-kpi">
+                      <div className="tv-kpi-l">Null Pass Rate</div>
+                      <div className="tv-kpi-v pos">0.0%</div>
+                      <div className="tv-kpi-s">200 block-bootstraps per pair</div>
+                    </div>
+                  </div>
+
+                  <div className="tv-table-wrap">
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th className="left">Strategy</th>
+                          <th className="left">TF</th>
+                          <th>Med PF</th>
+                          <th>PF&gt;1 %</th>
+                          <th>Min Tr</th>
+                          <th>Pos Yr %</th>
+                          <th>Ex-Top5 PnL</th>
+                          <th>Adj PF</th>
+                          <th>Stress PF</th>
+                          <th>MC %ile</th>
+                          <th className="left">C1..C7</th>
+                          <th className="left">Passed</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(overview?.funnel_rows ?? []).map((r, i) => {
+                          const sId = String(r.strategy);
+                          const tf = String(r.timeframe);
+                          const isCurrent = sId === strategy && tf === timeframe;
+                          const checks = [
+                            r.c1_pf_breadth,
+                            r.c2_min_trades,
+                            r.c3_pos_years,
+                            r.c4_ex_top5,
+                            r.c5_adj_plateau,
+                            r.c6_stress_pf,
+                            r.c7_random_95,
+                          ]
+                            .map((b, idx) => (b ? `C${idx + 1}` : null))
+                            .filter(Boolean)
+                            .join(",");
+                          return (
+                            <tr
+                              key={`${sId}-${tf}-${i}`}
+                              className={`clickable ${isCurrent ? "active-row" : ""}`}
+                              onClick={() => handleSelectMarket({ strategy: sId, timeframe: tf })}
+                            >
+                              <td className="left">{sId}</td>
+                              <td className="left">{tf}</td>
+                              <td className={Number(r.median_pf) >= 1 ? "pos" : "neg"}>
+                                {fmtNum(r.median_pf, 3)}
+                              </td>
+                              <td>{fmtNum(Number(r.pct_assets_pf_gt_1) * 100, 0)}%</td>
+                              <td>{String(r.min_trades ?? 0)}</td>
+                              <td>{fmtNum(Number(r.pct_positive_years) * 100, 0)}%</td>
+                              <td className={Number(r.portfolio_ex_top5_usd) >= 0 ? "pos" : "neg"}>
+                                {fmtUsd(r.portfolio_ex_top5_usd)}
+                              </td>
+                              <td>{fmtNum(r.adj_best_median_pf, 3)}</td>
+                              <td className={Number(r.stress_median_pf) >= 1 ? "pos" : "neg"}>
+                                {fmtNum(r.stress_median_pf, 3)}
+                              </td>
+                              <td>{fmtNum(r.random_baseline_pctile, 1)}%</td>
+                              <td className="left muted">{checks || "none"}</td>
+                              <td className={`left ${r.passed_all ? "pos" : "neg"}`}>
+                                {r.passed_all ? "PASS" : "FAIL"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 5: YEARLY & 1H LIVE SIM */}
+              {activeTab === "yearly" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Exploratory Full-Sample (2019–2026) 1h TradingView Replay vs 1m Tick-by-Tick Live Simulator for{" "}
+                    <b style={{ color: "#d1d4dc" }}>{strategy}</b>. (Shown for transparency; Selection Funnel uses 2019–2023 only.)
+                  </div>
+                  <div className="tv-table-wrap">
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th className="left">Year</th>
+                          <th>TV 1h Trades</th>
+                          <th>TV 1h Net P&amp;L</th>
+                          <th>TV 1h PF</th>
+                          <th>Live 1m Trades</th>
+                          <th>Live 1m Net P&amp;L</th>
+                          <th>Live 1m PF</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(legacyData?.yearly_aggregate ?? []).length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="left muted">
+                              Loading yearly exploratory comparison...
+                            </td>
+                          </tr>
+                        ) : (
+                          (legacyData?.yearly_aggregate ?? []).map((row, idx) => (
+                            <tr key={idx}>
+                              <td className="left">{String(row.year ?? row.Year ?? "—")}</td>
+                              <td>{String(row.tv_trades ?? row.tv_1h_trades ?? "—")}</td>
+                              <td className={Number(row.tv_net_pnl ?? row.tv_1h_net_pnl ?? 0) >= 0 ? "pos" : "neg"}>
+                                {fmtUsd(row.tv_net_pnl ?? row.tv_1h_net_pnl)}
+                              </td>
+                              <td>{fmtNum(row.tv_pf ?? row.tv_1h_pf, 3)}</td>
+                              <td>{String(row.live_trades ?? row.live_1m_trades ?? "—")}</td>
+                              <td className={Number(row.live_net_pnl ?? row.live_1m_net_pnl ?? 0) >= 0 ? "pos" : "neg"}>
+                                {fmtUsd(row.live_net_pnl ?? row.live_1m_net_pnl)}
+                              </td>
+                              <td>{fmtNum(row.live_pf ?? row.live_1m_pf, 3)}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 6: DATA AUDIT & RUN LEDGER */}
+              {activeTab === "data" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div className="tv-table-wrap">
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th className="left">Symbol</th>
+                          <th className="left">First 1m Candle</th>
+                          <th className="left">Last 1m Candle</th>
+                          <th>1m Bars</th>
+                          <th>1h Bars</th>
+                          <th>4h Bars</th>
+                          <th>Gaps / Dups / Spikes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(dataAudit?.data_quality ?? []).map((d, i) => {
+                          const tfCounts = (d.timeframe_counts as Record<string, number>) ?? {};
+                          return (
+                            <tr key={i} className="clickable" onClick={() => handleSelectMarket({ symbol: String(d.symbol) })}>
+                              <td className="left">{String(d.symbol)}</td>
+                              <td className="left">{String(d.start_utc ?? "").slice(0, 10)}</td>
+                              <td className="left">{String(d.end_utc ?? "").slice(0, 10)}</td>
+                              <td>{Number(d.raw_1m_rows ?? 0).toLocaleString()}</td>
+                              <td>{Number(tfCounts["1h"] ?? 0).toLocaleString()}</td>
+                              <td>{Number(tfCounts["4h"] ?? 0).toLocaleString()}</td>
+                              <td>
+                                {String(d.gap_minutes_missing ?? 0)} / {String(d.duplicates_removed ?? 0)} /{" "}
+                                {String(d.bad_ticks_cleaned ?? 0)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="tv-table-wrap">
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th className="left">Timestamp</th>
+                          <th className="left">Stage</th>
+                          <th className="left">Git Commit</th>
+                          <th className="left">Config SHA256</th>
+                          <th className="left">Note</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(overview?.ledger ?? []).map((l, idx) => (
+                          <tr key={idx}>
+                            <td className="left">{String(l.timestamp_utc ?? "")}</td>
+                            <td className="left">{String(l.stage ?? "")}</td>
+                            <td className="left">{String(l.git_commit ?? "").slice(0, 8)}</td>
+                            <td className="left">{String(l.config_sha256 ?? "").slice(0, 12)}</td>
+                            <td className="left">{String(l.note ?? "")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </main>
+
+        {/* Right TradingView Asset Watchlist */}
+        {showWatchlist && (
+          <aside className="tv-watchlist">
+            <div className="tv-wl-head">
+              <span>Watchlist (10 Perps)</span>
+              <span className="muted mono" style={{ fontSize: 10.5 }}>
+                {timeframe} | {stress ? "Stress" : "Base"}
+              </span>
+            </div>
+            <div className="tv-wl-list">
+              {assets.map((a) => {
+                const row = watchlistStats.get(a.symbol);
+                const netPnl = row ? Number(stress ? row.stress_net_pnl_usd : row.net_pnl_usd) : null;
+                const pf = row ? Number(stress ? row.stress_profit_factor : row.profit_factor) : null;
+                const trCount = row ? Number(row.trades) : null;
+                const isActive = a.symbol === symbol;
+                return (
+                  <div
+                    key={a.symbol}
+                    className={`tv-wl-row ${isActive ? "active" : ""}`}
+                    onClick={() => handleSelectMarket({ symbol: a.symbol })}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 12 }}>
+                        {a.symbol}
+                        <span className="muted" style={{ fontSize: 10, marginLeft: 4 }}>
+                          PERP
+                        </span>
+                      </div>
+                      <div className="muted mono" style={{ fontSize: 10.5 }}>
+                        {trCount !== null ? `${trCount} tr` : a.onboard_date ?? ""} | slip {a.slippage_bps}bp
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right" }} className="mono">
+                      <div
+                        className={netPnl !== null ? (netPnl >= 0 ? "pos" : "neg") : "muted"}
+                        style={{ fontWeight: 700, fontSize: 11.5 }}
+                      >
+                        {netPnl !== null ? fmtUsd(netPnl) : "—"}
+                      </div>
+                      <div className="muted" style={{ fontSize: 10.5 }}>
+                        PF {pf !== null ? fmtNum(pf, 2) : "—"}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

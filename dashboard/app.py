@@ -1,20 +1,40 @@
-"""FastAPI backend serving the Kalshi-style Quantitative Research Terminal."""
+"""FastAPI backend serving the TradingView-style Next.js Quantitative Terminal."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
+import math
 from pathlib import Path
+import sys
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="Quant Research Terminal", version="1.0.0")
+sys.path.insert(0, str(ROOT_DIR))
+from research.engine import run_backtest_df  # noqa: E402
+from research.guard import get_config, load_guarded_market_data  # noqa: E402
+
+app = FastAPI(title="Quant Research Terminal API", version="2.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+_CHART_CACHE: OrderedDict[tuple[str, str, str, bool], dict] = OrderedDict()
+MAX_CACHE = 12
+MAX_CANDLES_RETURN = 30_000
 
 
 def _read_json(path: Path):
@@ -87,19 +107,242 @@ def get_legacy_1h(strategy_id: str):
     else:
         raise HTTPException(status_code=404, detail="Unknown strategy")
 
-    tv_json = _read_json(base / "tv_1h_results.json") or []
-    live_json = _read_json(base / "live_1m_results.json") or []
-    yr_agg = _read_csv_records(base / "yearly" / "yearly_aggregate_summary.csv")
-    yr_live = _read_csv_records(base / "yearly" / "yearly_live_1m.csv")
-    yr_tv = _read_csv_records(base / "yearly" / "yearly_tv_1h.csv")
-
     return JSONResponse(
         {
             "strategy": strategy_id,
-            "tv_1h": tv_json,
-            "live_1m": live_json,
-            "yearly_aggregate": yr_agg,
-            "yearly_live_1m": yr_live,
-            "yearly_tv_1h": yr_tv,
+            "tv_1h": _read_json(base / "tv_1h_results.json") or [],
+            "live_1m": _read_json(base / "live_1m_results.json") or [],
+            "yearly_aggregate": _read_csv_records(base / "yearly" / "yearly_aggregate_summary.csv"),
+            "yearly_live_1m": _read_csv_records(base / "yearly" / "yearly_live_1m.csv"),
+            "yearly_tv_1h": _read_csv_records(base / "yearly" / "yearly_tv_1h.csv"),
+        }
+    )
+
+
+def _side_stats(trades: list[dict], side_filter: str | None = None) -> dict:
+    sub = trades if side_filter is None else [t for t in trades if t["side"] == side_filter]
+    n = len(sub)
+    if n == 0:
+        return {
+            "trades": 0, "wins": 0, "losses": 0, "win_rate_pct": 0.0,
+            "net_pnl": 0.0, "gross_profit": 0.0, "gross_loss": 0.0,
+            "profit_factor": 0.0, "avg_trade": 0.0, "avg_win": 0.0,
+            "avg_loss": 0.0, "win_loss_ratio": 0.0, "largest_win": 0.0,
+            "largest_loss": 0.0, "avg_bars": 0.0, "fees": 0.0, "funding": 0.0,
+        }
+    wins = [t for t in sub if t["net_pnl_usd"] > 0]
+    losses = [t for t in sub if t["net_pnl_usd"] <= 0]
+    gp = sum(t["net_pnl_usd"] for t in wins)
+    gl = sum(t["net_pnl_usd"] for t in losses)
+    net = sum(t["net_pnl_usd"] for t in sub)
+    pf = gp / abs(gl) if gl < 0 else (999.0 if gp > 0 else 0.0)
+    aw = gp / len(wins) if wins else 0.0
+    al = gl / len(losses) if losses else 0.0
+    return {
+        "trades": n,
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate_pct": round(100.0 * len(wins) / n, 2),
+        "net_pnl": round(net, 2),
+        "gross_profit": round(gp, 2),
+        "gross_loss": round(gl, 2),
+        "profit_factor": round(pf, 3),
+        "avg_trade": round(net / n, 2),
+        "avg_win": round(aw, 2),
+        "avg_loss": round(al, 2),
+        "win_loss_ratio": round(abs(aw / al), 3) if al < 0 else (999.0 if aw > 0 else 0.0),
+        "largest_win": round(max((t["net_pnl_usd"] for t in wins), default=0.0), 2),
+        "largest_loss": round(min((t["net_pnl_usd"] for t in losses), default=0.0), 2),
+        "avg_bars": round(sum(t["bars_held"] for t in sub) / n, 1),
+        "fees": round(sum(t["fees_usd"] for t in sub), 2),
+        "funding": round(sum(t["funding_paid_usd"] for t in sub), 2),
+    }
+
+
+def _compute_cached_chart_run(strategy: str, symbol: str, timeframe: str, stress: bool) -> dict:
+    key = (strategy, symbol, timeframe, stress)
+    if key in _CHART_CACHE:
+        _CHART_CACHE.move_to_end(key)
+        return _CHART_CACHE[key]
+
+    cfg = get_config()
+    asset_cfg = next((a for a in cfg["assets"] if a["symbol"] == symbol), None)
+    if asset_cfg is None:
+        raise HTTPException(status_code=404, detail=f"Unknown symbol: {symbol}")
+    if strategy not in {s["id"] for s in cfg["strategies"]}:
+        raise HTTPException(status_code=404, detail=f"Unknown strategy: {strategy}")
+    if timeframe not in cfg["timeframes"]:
+        raise HTTPException(status_code=404, detail=f"Unknown timeframe: {timeframe}")
+
+    costs = cfg["costs_and_sizing"]
+    fee = float(costs["stress_taker_fee_per_side"] if stress else costs["taker_fee_per_side"])
+    slip_mult = float(costs["stress_slippage_multiplier"] if stress else 1.0)
+
+    df = load_guarded_market_data(symbol, timeframe, split="selection", allow_holdout=False, stage="DASHBOARD_CHART")
+    df_f = pq.read_table(ROOT_DIR / "data" / "binance" / symbol / f"{symbol}_funding.parquet").to_pandas()
+    ft = ((df_f["funding_time"] - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(milliseconds=1)).to_numpy(dtype=np.int64)
+    fr = df_f["funding_rate"].to_numpy(dtype=np.float64)
+
+    metrics, sim = run_backtest_df(
+        strategy_id=strategy,
+        symbol=symbol,
+        timeframe=timeframe,
+        df=df,
+        tick_size=float(asset_cfg["tick_size"]),
+        slippage_bps=float(asset_cfg["slippage_bps"]),
+        taker_fee_rate=fee,
+        initial_capital=float(costs["initial_capital"]),
+        slippage_mult=slip_mult,
+        funding_times_ms=ft,
+        funding_rates=fr,
+    )
+
+    times_sec = ((df["open_time"] - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(dtype=np.int64)
+    opens = df["open"].to_numpy(dtype=np.float64)
+    highs = df["high"].to_numpy(dtype=np.float64)
+    lows = df["low"].to_numpy(dtype=np.float64)
+    closes = df["close"].to_numpy(dtype=np.float64)
+    vols = df["volume"].to_numpy(dtype=np.float64)
+    sma50 = df["close"].rolling(50).mean().to_numpy(dtype=np.float64)
+
+    # Downsample equity curve to at most 2,500 points for instant UI rendering
+    eq_n = len(sim.equity_close)
+    step_eq = max(1, eq_n // 2500)
+    equity_pts = [
+        {"time": int(sim.bar_times_ms[i] // 1000), "value": round(float(sim.equity_close[i]), 2)}
+        for i in range(0, eq_n, step_eq)
+    ]
+    if eq_n > 0 and equity_pts[-1]["time"] != int(sim.bar_times_ms[-1] // 1000):
+        equity_pts.append({"time": int(sim.bar_times_ms[-1] // 1000), "value": round(float(sim.equity_close[-1]), 2)})
+
+    trades_out: list[dict] = []
+    cum_pnl = 0.0
+    for idx, tr in enumerate(sim.trades, 1):
+        cum_pnl += tr.net_pnl_usd
+        notional = tr.entry_price * tr.qty
+        ret_pct = (tr.net_pnl_usd / notional) * 100.0 if notional > 0 else 0.0
+        # Exit time snapped to bar open time for exact candlestick marker alignment
+        exit_bar_sec = int(times_sec[min(tr.exit_bar, len(times_sec) - 1)])
+        entry_bar_sec = int(times_sec[min(tr.entry_bar, len(times_sec) - 1)])
+        trades_out.append(
+            {
+                "id": idx,
+                "side": tr.side,
+                "entry_bar": tr.entry_bar,
+                "exit_bar": tr.exit_bar,
+                "entry_time": entry_bar_sec,
+                "exit_time": exit_bar_sec,
+                "entry_price": tr.entry_price,
+                "exit_price": tr.exit_price,
+                "sl_price": tr.sl_price,
+                "tp_price": tr.tp_price,
+                "qty": round(tr.qty, 6),
+                "fees_usd": round(tr.fees_usd, 2),
+                "funding_paid_usd": round(tr.funding_paid_usd, 2),
+                "gross_pnl_usd": round(tr.gross_pnl_usd, 2),
+                "net_pnl_usd": round(tr.net_pnl_usd, 2),
+                "return_pct": round(ret_pct, 2),
+                "cum_pnl_usd": round(cum_pnl, 2),
+                "bars_held": max(1, tr.exit_bar - tr.entry_bar),
+                "exit_reason": tr.exit_reason,
+            }
+        )
+
+    bnh_pct = ((float(closes[-1]) - float(closes[0])) / float(closes[0])) * 100.0 if len(closes) else 0.0
+    sl_c = sum(1 for t in trades_out if t["exit_reason"] == "Stop Loss")
+    tp_c = sum(1 for t in trades_out if t["exit_reason"] == "Take Profit")
+    opp_c = sum(1 for t in trades_out if t["exit_reason"].startswith("Opposite"))
+
+    bundle = {
+        "meta": {
+            "strategy": strategy,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "stress": stress,
+            "tick_size": float(asset_cfg["tick_size"]),
+            "slippage_bps": float(asset_cfg["slippage_bps"]) * slip_mult,
+            "taker_fee_pct": round(fee * 100.0, 4),
+            "total_bars": len(times_sec),
+            "buy_and_hold_pct": round(bnh_pct, 2),
+            "exits_sl": sl_c,
+            "exits_tp": tp_c,
+            "exits_opp": opp_c,
+        },
+        "metrics": metrics,
+        "summary": {
+            "all": _side_stats(trades_out, None),
+            "long": _side_stats(trades_out, "Long"),
+            "short": _side_stats(trades_out, "Short"),
+        },
+        "trades": trades_out,
+        "equity": equity_pts,
+        "_arrays": (times_sec, opens, highs, lows, closes, vols, sma50),
+    }
+
+    _CHART_CACHE[key] = bundle
+    while len(_CHART_CACHE) > MAX_CACHE:
+        _CHART_CACHE.popitem(last=False)
+    return bundle
+
+
+@app.get("/api/chart-data")
+def get_chart_data(
+    strategy: str = Query("force_index"),
+    symbol: str = Query("BTCUSDT"),
+    timeframe: str = Query("1h"),
+    stress: bool = Query(False),
+    center_time: int | None = Query(None),
+):
+    bundle = _compute_cached_chart_run(strategy, symbol, timeframe, stress)
+    times_sec, opens, highs, lows, closes, vols, sma50 = bundle["_arrays"]
+    n = len(times_sec)
+
+    if n <= MAX_CANDLES_RETURN:
+        s_idx, e_idx = 0, n
+        is_sliced = False
+    else:
+        is_sliced = True
+        if center_time is not None:
+            pos = int(np.searchsorted(times_sec, center_time))
+            half = MAX_CANDLES_RETURN // 2
+            s_idx = max(0, pos - half)
+            e_idx = min(n, s_idx + MAX_CANDLES_RETURN)
+            if e_idx == n:
+                s_idx = max(0, n - MAX_CANDLES_RETURN)
+        else:
+            s_idx = max(0, n - MAX_CANDLES_RETURN)
+            e_idx = n
+
+    candles = [
+        {
+            "time": int(times_sec[i]),
+            "open": float(opens[i]),
+            "high": float(highs[i]),
+            "low": float(lows[i]),
+            "close": float(closes[i]),
+            "volume": float(vols[i]),
+        }
+        for i in range(s_idx, e_idx)
+    ]
+    sma_pts = [
+        {"time": int(times_sec[i]), "value": float(sma50[i])}
+        for i in range(s_idx, e_idx)
+        if not math.isnan(sma50[i])
+    ]
+
+    return JSONResponse(
+        {
+            "meta": {
+                **bundle["meta"],
+                "is_sliced": is_sliced,
+                "window_start": int(times_sec[s_idx]) if n else 0,
+                "window_end": int(times_sec[e_idx - 1]) if n else 0,
+            },
+            "metrics": bundle["metrics"],
+            "summary": bundle["summary"],
+            "candles": candles,
+            "sma50": sma_pts,
+            "trades": bundle["trades"],
+            "equity": bundle["equity"],
         }
     )

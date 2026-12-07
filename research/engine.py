@@ -433,6 +433,8 @@ class ClosedTrade:
     gross_pnl_usd: float
     net_pnl_usd: float
     exit_reason: str
+    sl_price: float | None = None
+    tp_price: float | None = None
 
 
 class LiveSimulator:
@@ -525,6 +527,8 @@ class LiveSimulator:
                 gross_pnl_usd=gross,
                 net_pnl_usd=net,
                 exit_reason=reason,
+                sl_price=self.active_sl,
+                tp_price=self.active_tp,
             )
         )
         self.pos_side = 0
