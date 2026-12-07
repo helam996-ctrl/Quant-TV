@@ -3,96 +3,82 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quant Research Terminal — Kalshi UI</title>
+  <title>Flow Quant Terminal</title>
   <style>
     :root {
-      --bg: #f6f8fa;
-      --surface: #ffffff;
-      --surface-alt: #f9fafb;
-      --border: #e4e7ec;
-      --border-strong: #d0d5dd;
-      --ink: #0f172a;
-      --ink-secondary: #475467;
-      --ink-muted: #667085;
-      --green: #00a854;
-      --green-bright: #00d26a;
-      --green-bg: #ecfdf3;
-      --green-border: #abefc6;
-      --red: #d92d20;
-      --red-bg: #fef3f2;
-      --red-border: #fecdca;
-      --blue: #155eef;
-      --blue-bg: #eff4ff;
-      --amber: #b54708;
-      --amber-bg: #fffaeb;
-      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --bg: #000000;
+      --surface: #0b0d12;
+      --surface-raised: #11151e;
+      --surface-navy: #0f1624;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-hover: rgba(255, 255, 255, 0.18);
+      --ink: #f8fafc;
+      --ink-secondary: #a1a8b8;
+      --ink-muted: #6b7280;
+      --sky: #38bdf8;
+      --sky-solid: #0ea5e9;
+      --teal: #2dd4bf;
+      --violet: #a78bfa;
+      --pink: #f472b6;
+      --green: #34d399;
+      --green-bg: rgba(16, 185, 129, 0.12);
+      --green-border: rgba(52, 211, 153, 0.25);
+      --red: #f87171;
+      --red-bg: rgba(239, 68, 68, 0.12);
+      --red-border: rgba(248, 113, 113, 0.25);
+      --amber: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, 0.12);
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+      --grad-eyebrow: linear-gradient(90deg, #f472b6 0%, #a78bfa 50%, #2dd4bf 100%);
     }
 
     * { box-sizing: border-box; }
-    body {
+    html, body {
       margin: 0;
       background: var(--bg);
       color: var(--ink);
       font-family: var(--sans);
       font-size: 13px;
-      line-height: 1.45;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Ambient Flow glow: faint magenta left, faint emerald/teal right on pure black */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(650px 420px at 8% 12%, rgba(244, 114, 182, 0.085), transparent 70%),
+        radial-gradient(680px 440px at 92% 16%, rgba(45, 212, 191, 0.085), transparent 70%);
     }
 
     .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-    .pos { color: var(--green); font-weight: 600; }
-    .neg { color: var(--red); font-weight: 600; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
     .muted { color: var(--ink-muted); }
 
-    /* Top Terminal Ticker Bar */
-    .ticker-bar {
-      background: #0f172a;
-      color: #e2e8f0;
-      padding: 6px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      font-size: 11px;
-      font-family: var(--mono);
-      overflow-x: auto;
-      white-space: nowrap;
-    }
-    .ticker-group { display: flex; align-items: center; gap: 18px; }
-    .ticker-dot {
-      display: inline-block;
-      width: 7px; height: 7px;
-      border-radius: 50%;
-      background: var(--green-bright);
-      margin-right: 6px;
-      box-shadow: 0 0 8px var(--green-bright);
-    }
-    .ticker-pill {
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.08);
-      color: #f8fafc;
-    }
-    .ticker-pill.green { background: rgba(0, 210, 106, 0.18); color: #6ce9a6; }
-    .ticker-pill.red { background: rgba(239, 68, 68, 0.2); color: #fda29b; }
-
-    /* Header & Kalshi Pill Navigation */
+    /* Minimal Top Bar */
     header {
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
       position: sticky;
       top: 0;
       z-index: 30;
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
     }
     .header-inner {
-      max-width: 1480px;
+      max-width: 1400px;
       margin: 0 auto;
-      padding: 12px 20px;
+      padding: 14px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 20px;
       flex-wrap: wrap;
     }
     .brand {
@@ -100,246 +86,281 @@
       align-items: center;
       gap: 10px;
     }
-    .brand-mark {
-      width: 30px; height: 30px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #00c805, #00a854);
-      color: #fff;
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-family: var(--mono);
-      font-size: 14px;
+    .brand-title {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.025em;
+      color: var(--ink);
     }
-    .brand-title { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; }
-    .brand-sub { font-size: 11px; color: var(--ink-muted); }
 
     .nav-pills {
       display: flex;
-      gap: 4px;
-      background: var(--bg);
-      padding: 4px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
+      gap: 2px;
       flex-wrap: wrap;
     }
     .nav-pill {
-      border: none;
+      border: 1px solid transparent;
       background: transparent;
       color: var(--ink-secondary);
       font-family: var(--sans);
       font-size: 12.5px;
-      font-weight: 600;
-      padding: 7px 13px;
-      border-radius: 7px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
       cursor: pointer;
-      transition: all 0.14s ease;
+      transition: color 0.15s, background 0.15s, border-color 0.15s;
     }
-    .nav-pill:hover { color: var(--ink); background: rgba(255,255,255,0.7); }
+    .nav-pill:hover { color: var(--ink); }
     .nav-pill.active {
-      background: var(--surface);
       color: var(--ink);
-      box-shadow: 0 1px 3px rgba(16,24,40,0.08);
+      background: rgba(255, 255, 255, 0.07);
+      border-color: var(--border-hover);
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: var(--sky);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--sky);
+      box-shadow: 0 0 8px var(--sky);
     }
 
     /* Main Container */
     main {
-      max-width: 1480px;
+      position: relative;
+      z-index: 1;
+      max-width: 1400px;
       margin: 0 auto;
-      padding: 18px 20px 60px;
+      padding: 28px 24px 72px;
     }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
 
-    /* Cards & Grids */
+    /* Minimal Hero / Verdict Header */
+    .hero-block {
+      margin-bottom: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .eyebrow {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--grad-eyebrow);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      margin-bottom: 6px;
+    }
+    .hero-title {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .hero-desc {
+      margin: 8px 0 0;
+      max-width: 720px;
+      color: var(--ink-secondary);
+      font-size: 13px;
+    }
+    .meta-strip {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+    .meta-chip {
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    /* Minimal KPI Strip */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
       gap: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 22px;
     }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 16px;
-      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .card-navy {
+      background: var(--surface-navy);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      border-radius: 14px;
+      padding: 18px 20px;
     }
     .kpi-label {
-      font-size: 11.5px;
-      font-weight: 600;
+      font-size: 11px;
+      font-weight: 500;
       color: var(--ink-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
       margin-bottom: 6px;
     }
     .kpi-value {
       font-size: 22px;
       font-weight: 700;
       font-family: var(--mono);
-      letter-spacing: -0.02em;
+      letter-spacing: -0.03em;
     }
-    .kpi-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 4px; }
+    .kpi-sub { font-size: 11px; color: var(--ink-muted); margin-top: 4px; }
 
     .grid-2 {
       display: grid;
       grid-template-columns: 1.25fr 1fr;
       gap: 14px;
-      margin-bottom: 16px;
+      margin-bottom: 22px;
     }
-    @media (max-width: 1050px) { .grid-2 { grid-template-columns: 1fr; } }
+    @media (max-width: 1020px) { .grid-2 { grid-template-columns: 1fr; } }
 
     .section-head {
       display: flex;
-      align-items: center;
+      align-items: baseline;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
       flex-wrap: wrap;
     }
-    .section-title { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; }
-    .section-sub { font-size: 12px; color: var(--ink-muted); }
+    .section-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+    .section-sub { font-size: 11.5px; color: var(--ink-muted); }
 
-    /* Badges & Kalshi Binary Pills */
+    /* Quiet Badges */
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
       padding: 2px 8px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 600;
       font-family: var(--mono);
       border: 1px solid transparent;
     }
     .badge-pass { background: var(--green-bg); color: var(--green); border-color: var(--green-border); }
     .badge-fail { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
-    .badge-blue { background: var(--blue-bg); color: var(--blue); border-color: #b2ddff; }
-    .badge-amber { background: var(--amber-bg); color: var(--amber); border-color: #fedf89; }
-    .badge-neutral { background: var(--surface-alt); color: var(--ink-secondary); border-color: var(--border); }
+    .badge-sky  { background: rgba(56, 189, 248, 0.12); color: var(--sky); border-color: rgba(56, 189, 248, 0.25); }
+    .badge-amber { background: var(--amber-bg); color: var(--amber); border-color: rgba(245, 158, 11, 0.25); }
 
-    /* Kalshi-style Verdict Callout */
-    .verdict-banner {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-left: 4px solid var(--red);
-      border-radius: 12px;
-      padding: 14px 18px;
-      margin-bottom: 16px;
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 16px;
-      align-items: center;
-    }
-    .verdict-banner h3 { margin: 0 0 4px; font-size: 14.5px; }
-    .verdict-banner p { margin: 0; color: var(--ink-secondary); font-size: 12.5px; }
-
-    /* Kalshi Market-Style Strategy Cards */
+    /* Minimal Strategy-Timeframe Tiles */
     .market-cards {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
       gap: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 22px;
     }
     .market-card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 13px;
+      border-radius: 12px;
+      padding: 13px 14px;
       cursor: pointer;
-      transition: border-color 0.12s, box-shadow 0.12s;
+      transition: border-color 0.15s, background 0.15s;
     }
     .market-card:hover {
-      border-color: var(--blue);
-      box-shadow: 0 3px 10px rgba(21, 94, 239, 0.08);
+      border-color: rgba(56, 189, 248, 0.45);
+      background: var(--surface-raised);
     }
     .market-card-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
     }
-    .market-card-title { font-weight: 700; font-size: 13px; }
-    .market-odds-bar {
+    .market-card-title { font-weight: 600; font-size: 12.5px; font-family: var(--mono); }
+    .market-metrics {
       display: flex;
-      gap: 6px;
-      margin: 8px 0;
-    }
-    .odds-btn {
-      flex: 1;
-      padding: 5px 7px;
-      border-radius: 6px;
+      justify-content: space-between;
       font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 600;
-      text-align: center;
+      font-size: 12px;
+      margin-bottom: 10px;
     }
-    .odds-yes { background: var(--green-bg); color: var(--green); }
-    .odds-no { background: var(--red-bg); color: var(--red); }
-    .gate-dots {
-      display: flex;
-      gap: 4px;
-      margin-top: 8px;
-    }
+    .gate-dots { display: flex; gap: 4px; }
     .gate-dot {
       flex: 1;
       text-align: center;
-      font-size: 10px;
+      font-size: 9.5px;
       font-family: var(--mono);
       font-weight: 600;
       padding: 2px 0;
       border-radius: 4px;
     }
     .gate-dot.ok { background: var(--green-bg); color: var(--green); }
-    .gate-dot.bad { background: var(--red-bg); color: var(--red); }
+    .gate-dot.bad { background: rgba(255, 255, 255, 0.04); color: var(--ink-muted); }
 
-    /* Controls / Filter Bar */
+    /* Controls */
     .controls {
       display: flex;
       gap: 10px;
       flex-wrap: wrap;
       align-items: center;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
     .ctrl-group {
       display: inline-flex;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 999px;
       padding: 3px;
       gap: 2px;
     }
     .ctrl-btn {
       border: none;
       background: transparent;
-      padding: 5px 10px;
-      border-radius: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       color: var(--ink-secondary);
       cursor: pointer;
+      transition: all 0.14s;
     }
     .ctrl-btn.active {
-      background: #0f172a;
-      color: #fff;
+      background: var(--sky-solid);
+      color: #031525;
+      font-weight: 600;
     }
     select, input[type="text"] {
       background: var(--surface);
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 6px 10px;
+      padding: 7px 11px;
       font-size: 12.5px;
       color: var(--ink);
       font-family: var(--sans);
       outline: none;
     }
-    select:focus, input[type="text"]:focus { border-color: var(--blue); }
+    select:focus, input[type="text"]:focus { border-color: var(--sky); }
 
-    /* Tables */
+    /* Minimal Hairline Tables */
     .table-wrap {
       overflow-x: auto;
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       background: var(--surface);
     }
     table {
@@ -348,13 +369,11 @@
       font-size: 12px;
     }
     thead th {
-      background: var(--surface-alt);
+      background: rgba(255, 255, 255, 0.02);
       color: var(--ink-muted);
-      font-weight: 600;
+      font-weight: 500;
       font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      padding: 9px 10px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       text-align: right;
       white-space: nowrap;
@@ -364,44 +383,45 @@
     thead th:first-child, thead th.left { text-align: left; }
     thead th:hover { color: var(--ink); }
     tbody td {
-      padding: 8px 10px;
+      padding: 9px 12px;
       border-bottom: 1px solid var(--border);
       text-align: right;
       font-family: var(--mono);
       white-space: nowrap;
+      color: var(--ink);
     }
     tbody td:first-child, tbody td.left {
       text-align: left;
       font-family: var(--sans);
-      font-weight: 600;
+      font-weight: 500;
     }
     tbody tr:last-child td { border-bottom: none; }
-    tbody tr.clickable:hover { background: #f2f6ff; cursor: pointer; }
-    tbody tr.selected { background: #eff4ff; }
+    tbody tr.clickable:hover { background: rgba(255, 255, 255, 0.035); cursor: pointer; }
 
-    /* Matrix cells */
-    .cell-pos { background: rgba(0, 168, 84, 0.12); color: #027a48; font-weight: 600; }
-    .cell-strong-pos { background: rgba(0, 168, 84, 0.24); color: #05603a; font-weight: 700; }
-    .cell-neg { background: rgba(217, 45, 32, 0.09); color: #b42318; font-weight: 600; }
-    .cell-strong-neg { background: rgba(217, 45, 32, 0.20); color: #912018; font-weight: 700; }
+    /* Subtle Heat Cells */
+    .cell-pos { background: rgba(52, 211, 153, 0.10); color: var(--green); }
+    .cell-strong-pos { background: rgba(52, 211, 153, 0.20); color: #6ee7b7; font-weight: 600; }
+    .cell-neg { background: rgba(248, 113, 113, 0.08); color: var(--red); }
+    .cell-strong-neg { background: rgba(248, 113, 113, 0.18); color: #fca5a5; font-weight: 600; }
 
-    /* Drawer */
+    /* Slide-over Drawer */
     .drawer-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(15, 23, 42, 0.35);
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(4px);
       z-index: 50;
       display: none;
       justify-content: flex-end;
     }
     .drawer-backdrop.open { display: flex; }
     .drawer {
-      width: min(560px, 95vw);
-      background: var(--surface);
+      width: min(540px, 95vw);
+      background: #090b10;
+      border-left: 1px solid var(--border);
       height: 100%;
       overflow-y: auto;
-      padding: 20px;
-      box-shadow: -8px 0 30px rgba(15, 23, 42, 0.15);
+      padding: 22px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -411,103 +431,104 @@
       justify-content: space-between;
       align-items: flex-start;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 12px;
+      padding-bottom: 14px;
     }
     .close-btn {
       border: 1px solid var(--border);
-      background: var(--surface-alt);
-      border-radius: 8px;
-      padding: 5px 10px;
+      background: var(--surface-raised);
+      color: var(--ink-secondary);
+      border-radius: 999px;
+      padding: 5px 12px;
       cursor: pointer;
-      font-weight: 600;
+      font-size: 12px;
     }
+    .close-btn:hover { color: var(--ink); border-color: var(--border-hover); }
     .kv-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 8px;
     }
     .kv-box {
-      background: var(--surface-alt);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
+      border-radius: 10px;
+      padding: 9px 11px;
     }
-    .kv-k { font-size: 10.5px; color: var(--ink-muted); text-transform: uppercase; }
-    .kv-v { font-size: 13.5px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+    .kv-k { font-size: 10px; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .kv-v { font-size: 13.5px; font-weight: 600; font-family: var(--mono); margin-top: 3px; }
 
-    /* Terminal Log */
+    /* Ledger & Code */
     .ledger-row {
       border-bottom: 1px solid var(--border);
-      padding: 10px 12px;
+      padding: 11px 14px;
       font-family: var(--mono);
       font-size: 11.5px;
     }
     .ledger-row:last-child { border-bottom: none; }
     pre.code-block {
       margin: 0;
-      background: #0f172a;
-      color: #e2e8f0;
+      background: #05070a;
+      color: #cbd5e1;
       padding: 14px;
       border-radius: 10px;
+      border: 1px solid var(--border);
       font-family: var(--mono);
       font-size: 11.5px;
       overflow: auto;
       max-height: 520px;
     }
     svg.chart { width: 100%; display: block; }
+    code { font-family: var(--mono); color: var(--sky); font-size: 11.5px; }
   </style>
 </head>
 <body>
-  <div class="ticker-bar" id="tickerBar">
-    <div class="ticker-group">
-      <span><span class="ticker-dot"></span>QUANT TERMINAL READY</span>
-      <span class="ticker-pill" id="tkCommit">GIT: loading...</span>
-      <span class="ticker-pill" id="tkHash">CONFIG SHA256: loading...</span>
-    </div>
-    <div class="ticker-group">
-      <span class="ticker-pill green" id="tkStage0">STAGE 0: PASS</span>
-      <span class="ticker-pill red" id="tkSurvivors">SURVIVORS: 0 / 14</span>
-      <span class="ticker-pill" id="tkHoldout">HOLDOUT (2024–2025): UNTOUCHED</span>
-    </div>
-  </div>
-
   <header>
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-mark">Q</div>
-        <div>
-          <div class="brand-title">Quant Strategy Terminal</div>
-          <div class="brand-sub">Binance USDT-M Perpetuals · 10 Assets · 7 Timeframes · Zero-Tuning Pipeline</div>
-        </div>
+        <!-- Minimal Flow-inspired interlinked loops mark -->
+        <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <circle cx="10.5" cy="14" r="6.5" stroke="url(#fl1)" stroke-width="2.2"/>
+          <circle cx="17.5" cy="14" r="6.5" stroke="url(#fl2)" stroke-width="2.2"/>
+          <defs>
+            <linearGradient id="fl1" x1="4" y1="7" x2="17" y2="21"><stop stop-color="#f472b6"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
+            <linearGradient id="fl2" x1="11" y1="7" x2="24" y2="21"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient>
+          </defs>
+        </svg>
+        <span class="brand-title">Flow Quant</span>
       </div>
 
       <nav class="nav-pills" id="navPills">
-        <button class="nav-pill active" data-tab="overview">Funnel &amp; Overview</button>
-        <button class="nav-pill" data-tab="selection">Selection Grid (140)</button>
-        <button class="nav-pill" data-tab="legacy1h">1h &amp; Live 1m Backtests</button>
-        <button class="nav-pill" data-tab="yearly">Year-by-Year (2019–2026)</button>
-        <button class="nav-pill" data-tab="data">Data &amp; Funding Audit</button>
-        <button class="nav-pill" data-tab="ledger">Run Ledger &amp; Config</button>
+        <button class="nav-pill active" data-tab="overview">Overview</button>
+        <button class="nav-pill" data-tab="selection">Selection (140)</button>
+        <button class="nav-pill" data-tab="legacy1h">1h &amp; Live 1m</button>
+        <button class="nav-pill" data-tab="yearly">Yearly</button>
+        <button class="nav-pill" data-tab="data">Data Audit</button>
+        <button class="nav-pill" data-tab="ledger">Ledger</button>
       </nav>
+
+      <div class="status-chip" id="topStatusChip">
+        <span class="status-dot"></span>
+        <span id="tkSurvivors">0 / 14 SURVIVORS · HOLDOUT LOCKED</span>
+      </div>
     </div>
   </header>
 
   <main>
-    <!-- TAB 1: OVERVIEW & FUNNEL -->
+    <!-- TAB 1: OVERVIEW -->
     <section class="tab-pane active" id="tab-overview">
-      <div class="verdict-banner" id="verdictBanner">
+      <div class="hero-block">
         <div>
-          <h3>Pipeline Verdict: None Survive Stage 3 (0 / 14 Strategy-Timeframes Passed)</h3>
-          <p>
-            After 0.045%/side taker fees, liquidity-scaled slippage, 1x unlevered sizing, and historical 8h funding,
-            neither <strong>Force Index Divergence Reversal</strong> nor <strong>PVO-MACD</strong> passed the 7 pre-registered hurdles.
-            Holdout (2024–2025) remains strictly untouched. Closest contender: <strong>PVO-MACD 4h</strong> (median PF 1.040,
-            70% assets PF &gt; 1, 100% positive selection years), which failed ex-top-5 PnL (-$107,130), adjacent 2h plateau (0.948),
-            stress PF (0.998), and min 100 trades on 2023 listings.
+          <div class="eyebrow">Volume-Indicator Research · Stage 0–3</div>
+          <h1 class="hero-title">None survive after costs.</h1>
+          <p class="hero-desc">
+            Evaluated 2 frozen strategies across 10 liquidity-ranked Binance USDT-M perpetuals and 7 closed-bar timeframes
+            on Selection (2019–2023) with 0.045%/side taker fees, liquidity slippage, 1x unlevered sizing, and historical funding.
+            Holdout (2024–2025) remains untouched.
           </p>
         </div>
-        <div>
-          <span class="badge badge-fail" style="font-size:12.5px;padding:6px 12px;">0 SURVIVORS · HOLDOUT LOCKED</span>
+        <div class="meta-strip">
+          <span class="meta-chip" id="tkCommit">git: ...</span>
+          <span class="meta-chip" id="tkHash">cfg: ...</span>
         </div>
       </div>
 
@@ -517,53 +538,51 @@
         <div class="card">
           <div class="section-head">
             <div>
-              <div class="section-title">Selection Median Profit Factor Heatmap (2019–2023)</div>
-              <div class="section-sub">Median PF across 10 assets after fees, slippage &amp; funding (pass threshold &ge; 1.10)</div>
+              <div class="section-title">Selection Median Profit Factor</div>
+              <div class="section-sub">Across 10 assets after costs (pass &ge; 1.10)</div>
             </div>
           </div>
           <div id="heatmapContainer"></div>
         </div>
 
-        <div class="card">
+        <div class="card-navy">
           <div class="section-head">
             <div>
-              <div class="section-title">Stage 0 Engine Correctness &amp; Stage 3 Null Rate</div>
-              <div class="section-sub">Lookahead, fill model, live-sim parity, holdout guard &amp; 2,800-trial null funnel</div>
+              <div class="section-title">Engine Correctness &amp; Null Check</div>
+              <div class="section-sub">Stage 0 verification + 2,800-trial random funnel</div>
             </div>
           </div>
           <div id="stage0Box"></div>
         </div>
       </div>
 
-      <div class="section-head" style="margin-top:8px;">
+      <div class="section-head">
         <div>
-          <div class="section-title">Strategy × Timeframe Contract Outcomes (14 Combos)</div>
-          <div class="section-sub">Kalshi-style pass/fail breakdown across Criteria C1–C7 (click any card to filter Selection Grid)</div>
+          <div class="section-title">Strategy × Timeframe Outcomes</div>
+          <div class="section-sub">14 combinations against 7 pre-registered gates (C1–C7)</div>
         </div>
       </div>
       <div class="market-cards" id="marketCards"></div>
 
-      <div class="card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Stage 3 Pre-Registered Funnel Table</div>
-            <div class="section-sub">Every criterion evaluated across the 10-asset portfolio on Selection (2019–2023)</div>
-          </div>
+      <div class="section-head">
+        <div>
+          <div class="section-title">Funnel Breakdown</div>
+          <div class="section-sub">Click any row to inspect individual assets</div>
         </div>
-        <div class="table-wrap" id="funnelTableWrap"></div>
       </div>
+      <div class="table-wrap" id="funnelTableWrap"></div>
     </section>
 
-    <!-- TAB 2: SELECTION EXPLORER (140 COMBOS) -->
+    <!-- TAB 2: SELECTION EXPLORER -->
     <section class="tab-pane" id="tab-selection">
       <div class="controls">
         <select id="selStrat">
-          <option value="ALL">All Strategies (2)</option>
-          <option value="force_index">Force Index Divergence Reversal</option>
-          <option value="pvo_macd">PVO-MACD Strategy</option>
+          <option value="ALL">All Strategies</option>
+          <option value="force_index">force_index</option>
+          <option value="pvo_macd">pvo_macd</option>
         </select>
         <select id="selTf">
-          <option value="ALL">All Timeframes (7)</option>
+          <option value="ALL">All Timeframes</option>
           <option value="5m">5m</option>
           <option value="15m">15m</option>
           <option value="30m">30m</option>
@@ -573,49 +592,41 @@
           <option value="4h">4h</option>
         </select>
         <select id="selAsset">
-          <option value="ALL">All Assets (10)</option>
+          <option value="ALL">All Assets</option>
         </select>
-        <input type="text" id="selSearch" placeholder="Quick filter symbol/tf..." />
-        <span class="muted" id="selCountLabel" style="margin-left:auto;"></span>
+        <input type="text" id="selSearch" placeholder="Filter..." />
+        <span class="muted" id="selCountLabel" style="margin-left:auto;font-size:12px;"></span>
       </div>
       <div class="table-wrap" id="selectionTableWrap"></div>
     </section>
 
-    <!-- TAB 3: 1H FULL-HISTORY & LIVE 1M BACKTESTS -->
+    <!-- TAB 3: 1H & LIVE 1M -->
     <section class="tab-pane" id="tab-legacy1h">
       <div class="controls">
         <div class="ctrl-group" id="l1hStratBtns">
-          <button class="ctrl-btn active" data-val="force_index">Force Index Divergence Reversal</button>
-          <button class="ctrl-btn" data-val="pvo_macd">PVO-MACD Strategy</button>
+          <button class="ctrl-btn active" data-val="force_index">Force Index</button>
+          <button class="ctrl-btn" data-val="pvo_macd">PVO-MACD</button>
         </div>
         <div class="ctrl-group" id="l1hModeBtns">
-          <button class="ctrl-btn active" data-val="live_1m">Live 1m Tick-by-Tick Simulation</button>
-          <button class="ctrl-btn" data-val="tv_1h">TradingView 1h Bar-Close</button>
+          <button class="ctrl-btn active" data-val="live_1m">Live 1m Sim</button>
+          <button class="ctrl-btn" data-val="tv_1h">TV 1h Bar-Close</button>
         </div>
-        <span class="badge badge-amber">Reference Exploratory Runs (Includes 2024–2026) · Original Pine Sizing</span>
+        <span class="badge badge-amber">Exploratory 2019–2026 · Original Pine Sizing</span>
       </div>
       <div class="kpi-grid" id="l1hKpis"></div>
-      <div class="card" style="margin-bottom:14px;">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Per-Coin TradingView Strategy Tester Comparison (Click Row for Long/Short &amp; Exit Breakdown)</div>
-            <div class="section-sub">0.045% taker fee per side · 2 ticks Binance Futures slippage · $10,000 initial capital per coin</div>
-          </div>
-        </div>
-        <div class="table-wrap" id="l1hTableWrap"></div>
-      </div>
+      <div class="table-wrap" id="l1hTableWrap"></div>
     </section>
 
-    <!-- TAB 4: YEAR-BY-YEAR MATRIX -->
+    <!-- TAB 4: YEAR-BY-YEAR -->
     <section class="tab-pane" id="tab-yearly">
       <div class="controls">
         <div class="ctrl-group" id="yrStratBtns">
-          <button class="ctrl-btn active" data-val="force_index">Force Index Divergence Reversal</button>
-          <button class="ctrl-btn" data-val="pvo_macd">PVO-MACD Strategy</button>
+          <button class="ctrl-btn active" data-val="force_index">Force Index</button>
+          <button class="ctrl-btn" data-val="pvo_macd">PVO-MACD</button>
         </div>
         <div class="ctrl-group" id="yrModeBtns">
-          <button class="ctrl-btn active" data-val="live_1m">Live 1m Tick-by-Tick</button>
-          <button class="ctrl-btn" data-val="tv_1h">TradingView 1h Bar-Close</button>
+          <button class="ctrl-btn active" data-val="live_1m">Live 1m Sim</button>
+          <button class="ctrl-btn" data-val="tv_1h">TV 1h Bar-Close</button>
         </div>
       </div>
 
@@ -623,74 +634,60 @@
         <div class="card">
           <div class="section-head">
             <div>
-              <div class="section-title">Aggregate Net Return % by Calendar Year</div>
-              <div class="section-sub">Fresh $10,000 capital per coin per year (2019–2026 YTD)</div>
+              <div class="section-title">Aggregate Yearly Return %</div>
+              <div class="section-sub">Fresh $10,000 per coin each year</div>
             </div>
           </div>
           <div id="yearlyChart"></div>
         </div>
-        <div class="card">
-          <div class="section-head">
-            <div>
-              <div class="section-title">Aggregate Year-by-Year Summary</div>
-              <div class="section-sub">Combined performance across active perpetuals each year</div>
-            </div>
-          </div>
-          <div class="table-wrap" id="yrAggTableWrap"></div>
-        </div>
+        <div class="table-wrap" id="yrAggTableWrap"></div>
       </div>
 
-      <div class="card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Coin × Year Net Return % (Profit Factor) Matrix</div>
-            <div class="section-sub">Green = profitable year; Red = losing year</div>
-          </div>
+      <div class="section-head">
+        <div>
+          <div class="section-title">Coin × Year Matrix</div>
+          <div class="section-sub">Net Return % (Profit Factor)</div>
         </div>
-        <div class="table-wrap" id="yrMatrixWrap"></div>
       </div>
+      <div class="table-wrap" id="yrMatrixWrap"></div>
     </section>
 
     <!-- TAB 5: DATA & FUNDING AUDIT -->
     <section class="tab-pane" id="tab-data">
       <div class="kpi-grid" id="dataKpis"></div>
-      <div class="card" style="margin-bottom:14px;">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Pre-Registered Universe, Liquidity Slippage &amp; 1m Quality Audit</div>
-            <div class="section-sub">Top 10 Binance USDT-M perpetuals (&ge; 3 yrs history) ranked by 12m average daily USD volume</div>
-          </div>
+      <div class="section-head">
+        <div>
+          <div class="section-title">Top 10 Universe &amp; 1m Quality Audit</div>
+          <div class="section-sub">12m ADV ranking, liquidity-scaled slippage &amp; 8h funding coverage</div>
         </div>
-        <div class="table-wrap" id="dataAuditTableWrap"></div>
       </div>
-      <div class="card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Closed-Bar Resampled Timeframe Row Counts (Built Strictly from 1m)</div>
-            <div class="section-sub">5m, 15m, 30m, 45m, 1h, 2h, 4h labeled by bucket open_time</div>
-          </div>
+      <div class="table-wrap" id="dataAuditTableWrap" style="margin-bottom:20px;"></div>
+      <div class="section-head">
+        <div>
+          <div class="section-title">Closed-Bar Timeframe Rows</div>
+          <div class="section-sub">Built strictly from 1m perpetual data</div>
         </div>
-        <div class="table-wrap" id="tfCountsTableWrap"></div>
       </div>
+      <div class="table-wrap" id="tfCountsTableWrap"></div>
     </section>
 
-    <!-- TAB 6: RUN LEDGER & CONFIG -->
+    <!-- TAB 6: LEDGER & CONFIG -->
     <section class="tab-pane" id="tab-ledger">
       <div class="grid-2">
-        <div class="card">
+        <div>
           <div class="section-head">
             <div>
-              <div class="section-title">Immutable Run Ledger (outputs/run_ledger.log)</div>
-              <div class="section-sub">Every run &amp; holdout guard event stamped with SHA-256 config hash and git commit</div>
+              <div class="section-title">Run Ledger</div>
+              <div class="section-sub">outputs/run_ledger.log</div>
             </div>
           </div>
           <div class="table-wrap" id="ledgerList"></div>
         </div>
-        <div class="card">
+        <div>
           <div class="section-head">
             <div>
-              <div class="section-title">Frozen Pre-Registered Config (research/config.json)</div>
-              <div class="section-sub">Written &amp; committed prior to Stage 0/1</div>
+              <div class="section-title">Frozen Config</div>
+              <div class="section-sub">research/config.json</div>
             </div>
           </div>
           <pre class="code-block" id="configPre"></pre>
@@ -699,7 +696,6 @@
     </section>
   </main>
 
-  <!-- SLIDE-OVER DETAIL DRAWER -->
   <div class="drawer-backdrop" id="drawerBackdrop">
     <div class="drawer" id="drawerPanel">
       <div class="drawer-header">
@@ -707,7 +703,7 @@
           <div id="drawerTitle" style="font-size:16px;font-weight:700;"></div>
           <div id="drawerSub" class="muted" style="font-size:12px;"></div>
         </div>
-        <button class="close-btn" id="drawerClose">Close</button>
+        <button class="close-btn" id="drawerClose">Esc / Close</button>
       </div>
       <div id="drawerBody"></div>
     </div>
@@ -739,7 +735,6 @@
     };
     const clsPnL = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
 
-    // Navigation
     document.querySelectorAll(".nav-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".nav-pill").forEach((b) => b.classList.remove("active"));
@@ -752,10 +747,10 @@
       });
     });
 
-    // Drawer
     const backdrop = document.getElementById("drawerBackdrop");
     document.getElementById("drawerClose").addEventListener("click", () => backdrop.classList.remove("open"));
     backdrop.addEventListener("click", (e) => { if (e.target === backdrop) backdrop.classList.remove("open"); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") backdrop.classList.remove("open"); });
 
     function openDrawer(title, sub, html) {
       document.getElementById("drawerTitle").textContent = title;
@@ -792,9 +787,9 @@
       const ledger = state.overview.ledger || [];
       const last = ledger[ledger.length - 1] || {};
       const fc = state.overview.funnel_counts || {};
-      document.getElementById("tkCommit").textContent = `GIT: ${(last.git_commit || "N/A").slice(0, 8)}`;
-      document.getElementById("tkHash").textContent = `CFG: ${(last.config_sha256 || "N/A").slice(0, 12)}...`;
-      document.getElementById("tkSurvivors").textContent = `SURVIVORS: ${fc.number_passing_all_7 ?? 0} / ${fc.combinations_tested ?? 14}`;
+      document.getElementById("tkCommit").textContent = `git:${(last.git_commit || "N/A").slice(0, 7)}`;
+      document.getElementById("tkHash").textContent = `cfg:${(last.config_sha256 || "N/A").slice(0, 10)}`;
+      document.getElementById("tkSurvivors").textContent = `${fc.number_passing_all_7 ?? 0} / ${fc.combinations_tested ?? 14} SURVIVORS · HOLDOUT LOCKED`;
     }
 
     function renderOverview() {
@@ -802,22 +797,21 @@
       const res = state.overview.results || [];
       const bestRow = [...res].sort((a, b) => b.profit_factor - a.profit_factor)[0];
       const kpis = [
-        { l: "Combos Tested", v: res.length, s: "2 strategies × 10 assets × 7 TFs" },
-        { l: "Random Baselines", v: (res.length * 200).toLocaleString(), s: "200 sims/combo · matching K, hold, L/S" },
-        { l: "Stage 3 Survivors", v: `${fc.number_passing_all_7 ?? 0} / ${fc.combinations_tested ?? 14}`, s: "All 7 pre-registered criteria", cls: "neg" },
-        { l: "Empirical Null Rate", v: `${((fc.null_pass_rate ?? 0) * 100).toFixed(2)}%`, s: `0 / ${fc.null_trials_evaluated ?? 2800} null trials passed`, cls: "pos" },
-        { l: "Best Group Med PF", v: "1.040", s: "pvo_macd (4h) · failed ex-top-5 & plateau" },
-        { l: "Best Single Combo", v: bestRow ? `${bestRow.profit_factor.toFixed(2)} PF` : "—", s: bestRow ? `${bestRow.strategy} ${bestRow.symbol} ${bestRow.timeframe}` : "" },
+        { l: "Combos Tested", v: res.length, s: "2 × 10 × 7 selection grid" },
+        { l: "Random Sims", v: (res.length * 200).toLocaleString(), s: "200 per combo · full costs" },
+        { l: "Stage 3 Survivors", v: `${fc.number_passing_all_7 ?? 0} / ${fc.combinations_tested ?? 14}`, s: "All 7 gates required", cls: "neg" },
+        { l: "Null Pass Rate", v: `${((fc.null_pass_rate ?? 0) * 100).toFixed(2)}%`, s: `0 / ${fc.null_trials_evaluated ?? 2800} random funnels`, cls: "pos" },
+        { l: "Closest Contender", v: "1.040 PF", s: "pvo_macd (4h) · failed ex-top-5" },
+        { l: "Best Single Asset", v: bestRow ? `${bestRow.profit_factor.toFixed(2)} PF` : "—", s: bestRow ? `${bestRow.symbol} · ${bestRow.timeframe}` : "" },
       ];
       document.getElementById("overviewKpis").innerHTML = kpis
         .map((k) => `<div class="card"><div class="kpi-label">${k.l}</div><div class="kpi-value ${k.cls || ""}">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`)
         .join("");
 
-      // Heatmap
       const tfs = state.overview.config.timeframes;
       const strats = state.overview.config.strategies.map((s) => s.id);
       const funnel = state.overview.funnel_rows;
-      let hm = `<table style="text-align:center;"><thead><tr><th>Strategy</th>${tfs.map((t) => `<th style="text-align:center;">${t}</th>`).join("")}</tr></thead><tbody>`;
+      let hm = `<div class="table-wrap"><table><thead><tr><th>Strategy</th>${tfs.map((t) => `<th style="text-align:center;">${t}</th>`).join("")}</tr></thead><tbody>`;
       for (const s of strats) {
         hm += `<tr><td><code>${s}</code></td>`;
         for (const tf of tfs) {
@@ -828,76 +822,51 @@
         }
         hm += `</tr>`;
       }
-      hm += `</tbody></table>`;
+      hm += `</tbody></table></div>`;
       document.getElementById("heatmapContainer").innerHTML = hm;
 
-      // Stage 0 box
-      const s0 = state.overview.stage0 || {};
-      const la = s0.stage_0a_lookahead || {};
-      const fp = s0.stage_0b_0d_fill_and_live_parity || {};
-      const hg = s0.holdout_guard_test || {};
-      document.getElementById("stage0Box").innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--surface-alt);border-radius:8px;">
-            <span><strong>0(a) Lookahead Truncation Test</strong> <span class="muted">(force_index + pvo_macd)</span></span>
-            <span class="badge badge-pass">PASS · 0 MISMATCHES</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--surface-alt);border-radius:8px;">
-            <span><strong>0(b) Next-Bar Open Fill Model</strong> <span class="muted">(no same-bar fills)</span></span>
-            <span class="badge badge-pass">PASS · 0 SAME-BAR</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--surface-alt);border-radius:8px;">
-            <span><strong>0(c) TradingView /reconcile CSV</strong></span>
-            <span class="badge badge-amber">SKIPPED BY INSTRUCTION</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--surface-alt);border-radius:8px;">
-            <span><strong>0(d) Candle-by-Candle Live Parity</strong> <span class="muted">(${fp.force_index?.trades_verified ?? 93} + ${fp.pvo_macd?.trades_verified ?? 132} trades)</span></span>
-            <span class="badge badge-pass">100.0% PARITY</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--surface-alt);border-radius:8px;">
-            <span><strong>Holdout Guard (2024–2025)</strong> <span class="muted">(unauthorized read blocked)</span></span>
-            <span class="badge ${hg.unauthorized_read_blocked ? "badge-pass" : "badge-fail"}">LOCKED &amp; LOGGED</span>
-          </div>
+      const fp = (state.overview.stage0 || {}).stage_0b_0d_fill_and_live_parity || {};
+      const hg = (state.overview.stage0 || {}).holdout_guard_test || {};
+      const checks = [
+        ["0(a) Lookahead Truncation", "PASS", "badge-pass"],
+        ["0(b) Next-Bar Open Fills", "PASS", "badge-pass"],
+        ["0(c) TV /reconcile CSV", "SKIPPED", "badge-amber"],
+        [`0(d) Live Parity (${fp.force_index?.trades_verified ?? 93}+${fp.pvo_macd?.trades_verified ?? 132})`, "100.0%", "badge-pass"],
+        ["Holdout Guard (2024–2025)", hg.unauthorized_read_blocked ? "LOCKED" : "OPEN", "badge-sky"],
+      ];
+      document.getElementById("stage0Box").innerHTML = checks.map(([lbl, st, cls]) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">
+          <span style="color:var(--ink-secondary);font-size:12.5px;">${lbl}</span>
+          <span class="badge ${cls}">${st}</span>
         </div>
-      `;
+      `).join("").replace(/border-bottom:1px solid var\(--border\);([^"]*)$/, "$1");
 
-      // Kalshi-style Market Outcome Cards
       document.getElementById("marketCards").innerHTML = funnel.map((r) => {
         const gates = [
-          { k: "C1", ok: r.c1_pf_breadth, tip: "Med PF>=1.10 & >=70% assets PF>1" },
-          { k: "C2", ok: r.c2_min_trades, tip: ">=100 trades/asset" },
-          { k: "C3", ok: r.c3_pos_years, tip: ">=60% positive years" },
-          { k: "C4", ok: r.c4_ex_top5, tip: "Profitable ex-top-5" },
-          { k: "C5", ok: r.c5_adj_plateau, tip: "Adjacent TF PF>1.05" },
-          { k: "C6", ok: r.c6_stress_pf, tip: "Stress PF>1.00" },
-          { k: "C7", ok: r.c7_random_95, tip: ">=95th random pctile" },
+          ["C1", r.c1_pf_breadth], ["C2", r.c2_min_trades], ["C3", r.c3_pos_years],
+          ["C4", r.c4_ex_top5], ["C5", r.c5_adj_plateau], ["C6", r.c6_stress_pf], ["C7", r.c7_random_95]
         ];
         return `
           <div class="market-card" onclick="jumpSelection('${r.strategy}','${r.timeframe}')">
             <div class="market-card-top">
-              <span class="market-card-title"><code>${r.strategy}</code> · ${r.timeframe}</span>
+              <span class="market-card-title">${r.strategy} · ${r.timeframe}</span>
               <span class="badge ${r.passed_all ? "badge-pass" : "badge-fail"}">${r.passed_all ? "PASS" : "FAIL"}</span>
             </div>
-            <div class="market-odds-bar">
-              <div class="odds-btn odds-yes">PF ${Number(r.median_pf).toFixed(3)}</div>
-              <div class="odds-btn odds-no">Stress ${Number(r.stress_median_pf).toFixed(3)}</div>
-            </div>
-            <div style="display:flex;justify-content:space-between;font-size:11px;" class="muted">
-              <span>Assets&gt;1: ${Math.round(r.pct_assets_pf_gt_1 * 100)}%</span>
-              <span>Rand: ${Number(r.random_baseline_pctile).toFixed(1)}%</span>
-              <span>MinTr: ${r.min_trades}</span>
+            <div class="market-metrics">
+              <span class="${r.median_pf >= 1 ? "pos" : "neg"}">PF ${Number(r.median_pf).toFixed(3)}</span>
+              <span class="muted">Stress ${Number(r.stress_median_pf).toFixed(3)}</span>
+              <span class="muted">${Number(r.random_baseline_pctile).toFixed(0)}th</span>
             </div>
             <div class="gate-dots">
-              ${gates.map((g) => `<div class="gate-dot ${g.ok ? "ok" : "bad"}" title="${g.tip}">${g.k}</div>`).join("")}
+              ${gates.map(([k, ok]) => `<div class="gate-dot ${ok ? "ok" : "bad"}">${k}</div>`).join("")}
             </div>
           </div>
         `;
       }).join("");
 
-      // Funnel table
       let ft = `<table><thead><tr>
         <th>Strategy</th><th>TF</th><th>Med PF</th><th>Assets &gt; 1</th><th>Min Trades</th>
-        <th>Pos Years</th><th>Port. Ex-Top5</th><th>Adj Best PF</th><th>Stress Med PF</th><th>Rand Pctile</th><th>Status</th>
+        <th>Pos Years</th><th>Ex-Top5</th><th>Adj PF</th><th>Stress PF</th><th>Rand %ile</th><th>Status</th>
       </tr></thead><tbody>`;
       for (const r of funnel) {
         ft += `<tr class="clickable" onclick="jumpSelection('${r.strategy}','${r.timeframe}')">
@@ -952,18 +921,18 @@
 
       const { key, dir } = state.selSort;
       rows.sort((a, b) => ((a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * dir));
-      document.getElementById("selCountLabel").textContent = `Showing ${rows.length} of ${state.overview.results.length} combos (click any row for details)`;
+      document.getElementById("selCountLabel").textContent = `${rows.length} / ${state.overview.results.length} combos`;
 
       const cols = [
         ["strategy", "Strategy", "left"], ["symbol", "Asset", "left"], ["timeframe", "TF", "left"],
         ["trades", "Trades"], ["win_rate_pct", "Win %"], ["net_return_pct", "Net %"],
         ["profit_factor", "PF"], ["stress_profit_factor", "Stress PF"], ["max_drawdown_pct", "Max DD %"],
-        ["sharpe", "Sharpe"], ["exposure_pct", "Exp %"], ["fee_drag_pct_gross_profit", "Fee Drag %"],
+        ["sharpe", "Sharpe"], ["exposure_pct", "Exp %"], ["fee_drag_pct_gross_profit", "Fee Drag"],
         ["funding_paid_usd", "Funding"], ["pnl_ex_top5_usd", "Ex-Top5"], ["real_pf_percentile", "Rand %ile"]
       ];
 
-      let html = `<table><thead><tr>${cols.map(([k, l, a]) => `<th class="${a || ""}" onclick="sortSelection('${k}')">${l}${state.selSort.key === k ? (state.selSort.dir === -1 ? " ▼" : " ▲") : ""}</th>`).join("")}</tr></thead><tbody>`;
-      rows.forEach((r, idx) => {
+      let html = `<table><thead><tr>${cols.map(([k, l, a]) => `<th class="${a || ""}" onclick="sortSelection('${k}')">${l}${state.selSort.key === k ? (state.selSort.dir === -1 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead><tbody>`;
+      rows.forEach((r) => {
         html += `<tr class="clickable" onclick="openSelectionDetail('${r.strategy}','${r.symbol}','${r.timeframe}')">
           <td><code>${r.strategy}</code></td>
           <td class="left">${r.symbol}</td>
@@ -999,50 +968,49 @@
       const yrEntries = Object.entries(yrs).sort((a, b) => Number(a[0]) - Number(b[0]));
       const maxAbs = Math.max(1, ...yrEntries.map(([, v]) => Math.abs(v)));
       const svgBars = yrEntries.map(([y, v], i) => {
-        const w = 48; const x = 25 + i * 74;
-        const h = Math.max(3, (Math.abs(v) / maxAbs) * 55);
+        const w = 44; const x = 25 + i * 74;
+        const h = Math.max(3, (Math.abs(v) / maxAbs) * 52);
         const yPos = v >= 0 ? 70 - h : 70;
-        const col = v >= 0 ? "#00a854" : "#d92d20";
+        const col = v >= 0 ? "#2dd4bf" : "#f87171";
         return `<rect x="${x}" y="${yPos}" width="${w}" height="${h}" rx="4" fill="${col}"/>
-                <text x="${x + w/2}" y="140" font-size="11" text-anchor="middle" fill="#475467">${y}</text>
-                <text x="${x + w/2}" y="${v >= 0 ? yPos - 4 : yPos + h + 11}" font-size="10" font-family="monospace" text-anchor="middle" fill="${col}">${v >= 0 ? "+" : ""}${Math.round(v)}</text>`;
+                <text x="${x + w/2}" y="140" font-size="11" text-anchor="middle" fill="#a1a8b8">${y}</text>
+                <text x="${x + w/2}" y="${v >= 0 ? yPos - 5 : yPos + h + 11}" font-size="10" font-family="monospace" text-anchor="middle" fill="${col}">${v >= 0 ? "+" : ""}${Math.round(v)}</text>`;
       }).join("");
 
       const html = `
         <div class="kv-grid">
           <div class="kv-box"><div class="kv-k">Net Return</div><div class="kv-v ${clsPnL(r.net_return_pct)}">${fmtPct(r.net_return_pct)}</div></div>
           <div class="kv-box"><div class="kv-k">Profit Factor</div><div class="kv-v ${r.profit_factor >= 1 ? "pos" : "neg"}">${r.profit_factor.toFixed(3)}</div></div>
-          <div class="kv-box"><div class="kv-k">Stress PF (2x)</div><div class="kv-v ${r.stress_profit_factor >= 1 ? "pos" : "neg"}">${r.stress_profit_factor.toFixed(3)}</div></div>
-          <div class="kv-box"><div class="kv-k">Max Drawdown</div><div class="kv-v neg">${fmtPct(r.max_drawdown_pct, false)}</div></div>
-          <div class="kv-box"><div class="kv-k">Return / MaxDD</div><div class="kv-v">${r.return_over_maxdd.toFixed(2)}</div></div>
+          <div class="kv-box"><div class="kv-k">Stress PF</div><div class="kv-v ${r.stress_profit_factor >= 1 ? "pos" : "neg"}">${r.stress_profit_factor.toFixed(3)}</div></div>
+          <div class="kv-box"><div class="kv-k">Max DD</div><div class="kv-v neg">${fmtPct(r.max_drawdown_pct, false)}</div></div>
+          <div class="kv-box"><div class="kv-k">Ret / MaxDD</div><div class="kv-v">${r.return_over_maxdd.toFixed(2)}</div></div>
           <div class="kv-box"><div class="kv-k">Daily Sharpe</div><div class="kv-v">${r.sharpe.toFixed(3)}</div></div>
           <div class="kv-box"><div class="kv-k">Long PnL</div><div class="kv-v ${clsPnL(r.long_pnl_usd)}">${fmtUSD(r.long_pnl_usd, true)}</div></div>
           <div class="kv-box"><div class="kv-k">Short PnL</div><div class="kv-v ${clsPnL(r.short_pnl_usd)}">${fmtUSD(r.short_pnl_usd, true)}</div></div>
-          <div class="kv-box"><div class="kv-k">PnL Ex-Top-5</div><div class="kv-v ${clsPnL(r.pnl_ex_top5_usd)}">${fmtUSD(r.pnl_ex_top5_usd, true)}</div></div>
+          <div class="kv-box"><div class="kv-k">Ex-Top-5</div><div class="kv-v ${clsPnL(r.pnl_ex_top5_usd)}">${fmtUSD(r.pnl_ex_top5_usd, true)}</div></div>
           <div class="kv-box"><div class="kv-k">Avg Win / Loss</div><div class="kv-v">${r.avg_win_avg_loss.toFixed(2)}</div></div>
-          <div class="kv-box"><div class="kv-k">Fees Paid</div><div class="kv-v">${fmtUSD(r.fees_usd)} (${r.fee_drag_pct_gross_profit}%)</div></div>
+          <div class="kv-box"><div class="kv-k">Fees Paid</div><div class="kv-v">${fmtUSD(r.fees_usd)}</div></div>
           <div class="kv-box"><div class="kv-k">Funding Paid</div><div class="kv-v">${fmtUSD(r.funding_paid_usd, true)}</div></div>
         </div>
         <div class="card">
-          <div class="kpi-label">Random Baseline Comparison (200 Simulations)</div>
+          <div class="kpi-label">200 Random Baselines</div>
           <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;">
-            <span>Random Med PF: <strong>${r.random_median_pf.toFixed(3)}</strong></span>
-            <span>Random 95th PF: <strong>${r.random_p95_pf.toFixed(3)}</strong></span>
-            <span>Real Pctile: <strong class="${r.real_pf_percentile >= 95 ? "pos" : ""}">${r.real_pf_percentile.toFixed(1)}%</strong></span>
+            <span>Median: <strong>${r.random_median_pf.toFixed(3)}</strong></span>
+            <span>95th: <strong>${r.random_p95_pf.toFixed(3)}</strong></span>
+            <span>Real: <strong class="${r.real_pf_percentile >= 95 ? "pos" : ""}">${r.real_pf_percentile.toFixed(1)}%ile</strong></span>
           </div>
         </div>
         <div class="card">
           <div class="kpi-label">Selection Per-Year PnL (USD)</div>
           <svg class="chart" viewBox="0 0 420 150">
-            <line x1="15" y1="70" x2="405" y2="70" stroke="#d0d5dd" stroke-width="1"/>
+            <line x1="15" y1="70" x2="405" y2="70" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
             ${svgBars}
           </svg>
         </div>
       `;
-      openDrawer(`${sym} · ${tf}`, `${strat} · Selection start ${r.data_start_utc.slice(0, 10)} · ${r.trades} trades`, html);
+      openDrawer(`${sym} · ${tf}`, `${strat} · start ${r.data_start_utc.slice(0, 10)} · ${r.trades} trades`, html);
     };
 
-    // TAB 3: Legacy 1h & Live 1m
     document.querySelectorAll("#l1hStratBtns .ctrl-btn").forEach((b) => {
       b.addEventListener("click", () => {
         document.querySelectorAll("#l1hStratBtns .ctrl-btn").forEach((x) => x.classList.remove("active"));
@@ -1072,15 +1040,12 @@
       const totComm = rows.reduce((s, r) => s + r.all.commission, 0);
       const pf = totGL < 0 ? totGP / Math.abs(totGL) : 0;
 
-      const kpis = [
+      document.getElementById("l1hKpis").innerHTML = [
         { l: "10-Coin Net Profit", v: fmtUSD(totNet, true), s: `${fmtPct(totNet / 1000)} on $100k`, cls: clsPnL(totNet) },
-        { l: "Aggregate Profit Factor", v: pf.toFixed(3), s: `${fmtUSD(totGP)} / ${fmtUSD(totGL)}`, cls: pf >= 1 ? "pos" : "neg" },
-        { l: "Total Trades", v: totTr.toLocaleString(), s: `${totW.toLocaleString()}W · ${(100 * totW / Math.max(1, totTr)).toFixed(2)}% Win Rate` },
-        { l: "Total Commission Paid", v: fmtUSD(totComm), s: "0.045% taker buy + 0.045% sell" },
-      ];
-      document.getElementById("l1hKpis").innerHTML = kpis
-        .map((k) => `<div class="card"><div class="kpi-label">${k.l}</div><div class="kpi-value ${k.cls || ""}">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`)
-        .join("");
+        { l: "Profit Factor", v: pf.toFixed(3), s: `${fmtUSD(totGP)} / ${fmtUSD(totGL)}`, cls: pf >= 1 ? "pos" : "neg" },
+        { l: "Closed Trades", v: totTr.toLocaleString(), s: `${(100 * totW / Math.max(1, totTr)).toFixed(2)}% win rate` },
+        { l: "Commission Paid", v: fmtUSD(totComm), s: "0.045% buy + 0.045% sell" },
+      ].map((k) => `<div class="card"><div class="kpi-label">${k.l}</div><div class="kpi-value ${k.cls || ""}">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`).join("");
 
       const sorted = [...rows].sort((a, b) => {
         const k = state.l1hSort.key;
@@ -1090,9 +1055,9 @@
       });
 
       let html = `<table><thead><tr>
-        <th class="left">Symbol</th><th>Period</th><th>Net Profit</th><th>Net %</th><th>Profit Factor</th>
-        <th>Max DD Intra %</th><th>Sharpe</th><th>Trades</th><th>Win %</th><th>Avg Trade</th>
-        <th>Win/Loss</th><th>Commission</th><th>Long Net</th><th>Short Net</th><th>B&amp;H %</th>
+        <th class="left">Symbol</th><th>Period</th><th>Net Profit</th><th>Net %</th><th>PF</th>
+        <th>Max DD %</th><th>Sharpe</th><th>Trades</th><th>Win %</th><th>Avg Trade</th>
+        <th>W/L</th><th>Fees</th><th>Long</th><th>Short</th><th>B&amp;H %</th>
       </tr></thead><tbody>`;
       for (const r of sorted) {
         const a = r.all;
@@ -1105,9 +1070,9 @@
           <td class="neg">${fmtPct(r.max_dd_intra_pct, false)}</td>
           <td class="${clsPnL(r.sharpe_ratio)}">${r.sharpe_ratio.toFixed(3)}</td>
           <td>${a.trades}</td>
-          <td>${a.win_rate_pct.toFixed(2)}%</td>
+          <td>${a.win_rate_pct.toFixed(1)}%</td>
           <td class="${clsPnL(a.avg_trade)}">${fmtUSD(a.avg_trade, true)}</td>
-          <td>${a.win_loss_ratio.toFixed(3)}</td>
+          <td>${a.win_loss_ratio.toFixed(2)}</td>
           <td>${fmtUSD(a.commission)}</td>
           <td class="${clsPnL(r.long.net_pnl)}">${fmtUSD(r.long.net_pnl, true)}</td>
           <td class="${clsPnL(r.short.net_pnl)}">${fmtUSD(r.short.net_pnl, true)}</td>
@@ -1134,26 +1099,19 @@
           <div class="kv-box"><div class="kv-k">Sharpe / Sortino</div><div class="kv-v">${r.sharpe_ratio} / ${r.sortino_ratio}</div></div>
           <div class="kv-box"><div class="kv-k">Streaks (W / L)</div><div class="kv-v">${r.max_consec_wins} / ${r.max_consec_losses}</div></div>
         </div>
-        <div class="card">
-          <div class="kpi-label">All / Long / Short Performance Summary</div>
-          <div class="table-wrap">
-            <table><thead><tr><th class="left">Side</th><th>Trades</th><th>Win %</th><th>Net PnL</th><th>PF</th><th>Avg Win / Loss</th><th>Avg Bars</th></tr></thead>
-            <tbody>${tbl("All", r.all)}${tbl("Long", r.long)}${tbl("Short", r.short)}</tbody></table>
-          </div>
+        <div class="table-wrap">
+          <table><thead><tr><th class="left">Side</th><th>Trades</th><th>Win %</th><th>Net PnL</th><th>PF</th><th>Avg Win / Loss</th><th>Bars</th></tr></thead>
+          <tbody>${tbl("All", r.all)}${tbl("Long", r.long)}${tbl("Short", r.short)}</tbody></table>
         </div>
-        <div class="card">
-          <div class="kpi-label">Exit Reason Breakdown</div>
-          <div style="display:flex;gap:10px;font-family:var(--mono);font-size:12px;">
-            <span class="badge badge-fail">Stop Loss: ${r.exits_sl}</span>
-            <span class="badge badge-pass">Take Profit: ${r.exits_tp}</span>
-            <span class="badge badge-blue">Opposite Signal: ${r.exits_opp_div}</span>
-          </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-fail">Stop Loss: ${r.exits_sl}</span>
+          <span class="badge badge-pass">Take Profit: ${r.exits_tp}</span>
+          <span class="badge badge-sky">Opposite Signal: ${r.exits_opp_div}</span>
         </div>
       `;
-      openDrawer(`${sym} · ${r.mode}`, `${state.l1hStrat} · ${r.start_utc} to ${r.end_utc} UTC`, html);
+      openDrawer(`${sym} · ${r.mode}`, `${state.l1hStrat} · ${r.start_utc}..${r.end_utc}`, html);
     };
 
-    // TAB 4: Year-by-Year
     document.querySelectorAll("#yrStratBtns .ctrl-btn").forEach((b) => {
       b.addEventListener("click", () => {
         document.querySelectorAll("#yrStratBtns .ctrl-btn").forEach((x) => x.classList.remove("active"));
@@ -1180,17 +1138,17 @@
 
       const maxAbs = Math.max(1, ...agg.map((r) => Math.abs(r.net_profit_pct)));
       const bars = agg.map((r, i) => {
-        const w = 44; const x = 30 + i * 68;
+        const w = 42; const x = 30 + i * 68;
         const h = Math.max(3, (Math.abs(r.net_profit_pct) / maxAbs) * 70);
         const y = r.net_profit_pct >= 0 ? 90 - h : 90;
-        const col = r.net_profit_pct >= 0 ? "#00a854" : "#d92d20";
+        const col = r.net_profit_pct >= 0 ? "#2dd4bf" : "#f87171";
         return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${col}"/>
-                <text x="${x + w/2}" y="182" font-size="11" text-anchor="middle" fill="#475467">${r.year}</text>
+                <text x="${x + w/2}" y="182" font-size="11" text-anchor="middle" fill="#a1a8b8">${r.year}</text>
                 <text x="${x + w/2}" y="${r.net_profit_pct >= 0 ? y - 5 : y + h + 12}" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" fill="${col}">${r.net_profit_pct >= 0 ? "+" : ""}${r.net_profit_pct.toFixed(1)}%</text>`;
       }).join("");
-      document.getElementById("yearlyChart").innerHTML = `<svg class="chart" viewBox="0 0 600 195"><line x1="18" y1="90" x2="585" y2="90" stroke="#d0d5dd"/>${bars}</svg>`;
+      document.getElementById("yearlyChart").innerHTML = `<svg class="chart" viewBox="0 0 600 195"><line x1="18" y1="90" x2="585" y2="90" stroke="rgba(255,255,255,0.12)"/>${bars}</svg>`;
 
-      let at = `<table><thead><tr><th>Year</th><th>Coins</th><th>Net Profit</th><th>Net %</th><th>PF</th><th>Trades</th><th>Win %</th><th>Profitable</th></tr></thead><tbody>`;
+      let at = `<table><thead><tr><th>Year</th><th>Coins</th><th>Net Profit</th><th>Net %</th><th>PF</th><th>Trades</th><th>Win %</th><th>Pos</th></tr></thead><tbody>`;
       for (const r of agg) {
         at += `<tr><td class="left">${r.year}</td><td>${r.coins_active}</td><td class="${clsPnL(r.net_profit)}">${fmtUSD(r.net_profit, true)}</td>
           <td class="${clsPnL(r.net_profit_pct)}">${fmtPct(r.net_profit_pct)}</td><td class="${r.profit_factor >= 1 ? "pos" : "neg"}">${r.profit_factor.toFixed(3)}</td>
@@ -1216,7 +1174,6 @@
       document.getElementById("yrMatrixWrap").innerHTML = mt;
     }
 
-    // TAB 5: Data & Funding Audit
     function renderDataAudit() {
       const da = state.dataAudit;
       if (!da) return;
@@ -1227,13 +1184,13 @@
       const totalFund = (da.funding || []).reduce((s, x) => s + x.rows, 0);
 
       document.getElementById("dataKpis").innerHTML = [
-        { l: "Selected Assets", v: assets.length, s: "Top 10 by 12m ADV (>= 3y history)" },
-        { l: "Clean 1m Perpetual Rows", v: total1m.toLocaleString(), s: "0 duplicates · 0 NaNs · 0 non-pos prices" },
-        { l: "Historical Funding Rows", v: totalFund.toLocaleString(), s: "0 gaps (>8h) across all 10 assets", cls: "pos" },
-        { l: "Resampled Timeframes", v: "7", s: "5m, 15m, 30m, 45m, 1h, 2h, 4h from 1m" },
+        { l: "Selected Assets", v: assets.length, s: "Top 10 by 12m ADV" },
+        { l: "Clean 1m Rows", v: total1m.toLocaleString(), s: "0 duplicates · 0 NaNs" },
+        { l: "Funding Rows", v: totalFund.toLocaleString(), s: "0 gaps (>8h)", cls: "pos" },
+        { l: "Resampled TFs", v: "7", s: "5m · 15m · 30m · 45m · 1h · 2h · 4h" },
       ].map((k) => `<div class="card"><div class="kpi-label">${k.l}</div><div class="kpi-value ${k.cls || ""}">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`).join("");
 
-      let dt = `<table><thead><tr><th class="left">Symbol</th><th>Onboard</th><th>12m Avg Daily Vol</th><th>Tick Size</th><th>Slip (bps)</th><th>1m Rows</th><th>Dups</th><th>1m Gaps</th><th>Spikes</th><th>Funding Rows</th><th>Fund Mean (bps)</th></tr></thead><tbody>`;
+      let dt = `<table><thead><tr><th class="left">Symbol</th><th>Onboard</th><th>12m ADV</th><th>Tick</th><th>Slip (bps)</th><th>1m Rows</th><th>Dups</th><th>Gaps</th><th>Spikes</th><th>Funding</th><th>Mean (bps)</th></tr></thead><tbody>`;
       for (const a of assets) {
         const dq = dqMap[a.symbol] || {};
         const fn = fMap[a.symbol] || {};
@@ -1264,17 +1221,16 @@
       document.getElementById("tfCountsTableWrap").innerHTML = tt;
     }
 
-    // TAB 6: Ledger & Config
     function renderLedger() {
       const ledger = state.overview.ledger || [];
       document.getElementById("ledgerList").innerHTML = [...ledger].reverse().map((e) => {
-        const bCls = e.event.includes("PASSED") ? "badge-pass" : e.event.includes("BLOCKED") || e.event.includes("SKIPPED") ? "badge-amber" : "badge-blue";
+        const bCls = e.event.includes("PASSED") ? "badge-pass" : e.event.includes("BLOCKED") || e.event.includes("SKIPPED") ? "badge-amber" : "badge-sky";
         return `<div class="ledger-row">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <span><strong>${e.stage}</strong> · <span class="badge ${bCls}">${e.event}</span></span>
             <span class="muted">${e.timestamp_utc}</span>
           </div>
-          <div class="muted">git: ${e.git_commit.slice(0,10)} | cfg: ${e.config_sha256.slice(0,16)}...</div>
+          <div class="muted">git:${e.git_commit.slice(0,8)} · cfg:${e.config_sha256.slice(0,12)}</div>
           <div style="margin-top:4px;color:var(--ink-secondary);word-break:break-all;">${JSON.stringify(e.details)}</div>
         </div>`;
       }).join("");
