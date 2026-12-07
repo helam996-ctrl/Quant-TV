@@ -409,12 +409,204 @@ class PVOMACDStreamer:
         return sig
 
 
+class VODivergenceStreamer:
+    """Exact incremental Pine Script v5 'VO Divergence Strategy'."""
+
+    def __init__(self) -> None:
+        self.vo_fast_len = 5
+        self.vo_slow_len = 10
+        self.vo_mode = "Percentage"
+        self.pivot_left = 5
+        self.pivot_right = 3
+        self.min_bar_dist = 5
+        self.max_bar_dist = 60
+        self.confirm_window = 15
+        self.sr_lookback = 15
+        self.swing_len = 10
+        self.sl_buffer_pct = 0.15
+        self.rr_ratio = 2.0
+        self.exit_on_opp_div = True
+        self.reset()
+
+    def reset(self) -> None:
+        self.bar_idx = -1
+        self.ema_vf = _PineEMA(self.vo_fast_len)
+        self.ema_vs = _PineEMA(self.vo_slow_len)
+
+        win_len = self.pivot_left + 1 + self.pivot_right
+        self.low_win: deque[float] = deque(maxlen=win_len)
+        self.high_win: deque[float] = deque(maxlen=win_len)
+        self.vo_win: deque[float] = deque(maxlen=win_len)
+
+        self.sr_low_win: deque[float] = deque(maxlen=self.sr_lookback)
+        self.sr_high_win: deque[float] = deque(maxlen=self.sr_lookback)
+        self.swing_low_win: deque[float] = deque(maxlen=self.swing_len)
+        self.swing_high_win: deque[float] = deque(maxlen=self.swing_len)
+
+        self.prev_low_price: float | None = None
+        self.prev_low_vo: float | None = None
+        self.prev_low_bar: int | None = None
+
+        self.prev_high_price: float | None = None
+        self.prev_high_vo: float | None = None
+        self.prev_high_bar: int | None = None
+
+        self.bull_div_pending = False
+        self.bull_div_pivot_low = 0.0
+        self.bull_key_res = 0.0
+        self.bull_wait_counter = 0
+
+        self.bear_div_pending = False
+        self.bear_div_pivot_high = 0.0
+        self.bear_key_sup = 0.0
+        self.bear_wait_counter = 0
+
+    def on_bar(
+        self,
+        open_px: float,
+        high_px: float,
+        low_px: float,
+        close_px: float,
+        volume: float,
+        position_side: int,
+    ) -> BarSignal:
+        self.bar_idx += 1
+
+        vf = self.ema_vf.update(volume)
+        vs = self.ema_vs.update(volume)
+        if math.isnan(vf) or math.isnan(vs):
+            vo_val = math.nan
+        elif self.vo_mode == "Percentage":
+            vo_val = ((vf - vs) / vs) * 100.0 if vs != 0.0 else 0.0
+        else:
+            vo_val = vf - vs
+
+        self.low_win.append(low_px)
+        self.high_win.append(high_px)
+        self.vo_win.append(vo_val)
+        self.sr_low_win.append(low_px)
+        self.sr_high_win.append(high_px)
+        self.swing_low_win.append(low_px)
+        self.swing_high_win.append(high_px)
+
+        new_bull_div = False
+        new_bear_div = False
+
+        req_len = self.pivot_left + 1 + self.pivot_right
+        if len(self.low_win) == req_len:
+            c_idx = self.pivot_left
+
+            c_low = self.low_win[c_idx]
+            is_pl = True
+            for j in range(req_len):
+                if j != c_idx and c_low >= self.low_win[j]:
+                    is_pl = False
+                    break
+            if is_pl:
+                c_vo = self.vo_win[c_idx]
+                c_bar = self.bar_idx - self.pivot_right
+                if (
+                    self.prev_low_price is not None
+                    and self.prev_low_vo is not None
+                    and not math.isnan(c_vo)
+                    and not math.isnan(self.prev_low_vo)
+                ):
+                    bar_dist = c_bar - self.prev_low_bar
+                    if (
+                        self.min_bar_dist <= bar_dist <= self.max_bar_dist
+                        and c_low < self.prev_low_price
+                        and c_vo > self.prev_low_vo
+                    ):
+                        self.bull_div_pending = True
+                        self.bull_div_pivot_low = c_low
+                        self.bull_key_res = max(self.sr_high_win)
+                        self.bull_wait_counter = self.confirm_window
+                        new_bull_div = True
+                self.prev_low_price = c_low
+                self.prev_low_vo = c_vo
+                self.prev_low_bar = c_bar
+
+            c_high = self.high_win[c_idx]
+            is_ph = True
+            for j in range(req_len):
+                if j != c_idx and c_high <= self.high_win[j]:
+                    is_ph = False
+                    break
+            if is_ph:
+                c_vo = self.vo_win[c_idx]
+                c_bar = self.bar_idx - self.pivot_right
+                if (
+                    self.prev_high_price is not None
+                    and self.prev_high_vo is not None
+                    and not math.isnan(c_vo)
+                    and not math.isnan(self.prev_high_vo)
+                ):
+                    bar_dist = c_bar - self.prev_high_bar
+                    if (
+                        self.min_bar_dist <= bar_dist <= self.max_bar_dist
+                        and c_high > self.prev_high_price
+                        and c_vo < self.prev_high_vo
+                    ):
+                        self.bear_div_pending = True
+                        self.bear_div_pivot_high = c_high
+                        self.bear_key_sup = min(self.sr_low_win)
+                        self.bear_wait_counter = self.confirm_window
+                        new_bear_div = True
+                self.prev_high_price = c_high
+                self.prev_high_vo = c_vo
+                self.prev_high_bar = c_bar
+
+        recent_swing_low = min(self.swing_low_win)
+        recent_swing_high = max(self.swing_high_win)
+
+        buy_cond = self.bull_div_pending and close_px > self.bull_key_res and close_px > open_px
+        sell_cond = self.bear_div_pending and close_px < self.bear_key_sup and close_px < open_px
+
+        sig = BarSignal(
+            opp_close_long=(self.exit_on_opp_div and new_bear_div),
+            opp_close_short=(self.exit_on_opp_div and new_bull_div),
+            exit_active_on_entry_bar=True,
+        )
+
+        if buy_cond and position_side == 0:
+            sl_px = min(recent_swing_low, self.bull_div_pivot_low) * (1.0 - self.sl_buffer_pct / 100.0)
+            risk_dist = close_px - sl_px
+            if risk_dist > 0.0:
+                sig.entry_side = "Long"
+                sig.sl_price = sl_px
+                sig.tp_price = close_px + risk_dist * self.rr_ratio
+            self.bull_div_pending = False
+
+        if sell_cond and position_side == 0:
+            sl_px = max(recent_swing_high, self.bear_div_pivot_high) * (1.0 + self.sl_buffer_pct / 100.0)
+            risk_dist = sl_px - close_px
+            if risk_dist > 0.0:
+                sig.entry_side = "Short"
+                sig.sl_price = sl_px
+                sig.tp_price = close_px - risk_dist * self.rr_ratio
+            self.bear_div_pending = False
+
+        if self.bull_div_pending:
+            self.bull_wait_counter -= 1
+            if self.bull_wait_counter <= 0 or low_px < self.bull_div_pivot_low:
+                self.bull_div_pending = False
+
+        if self.bear_div_pending:
+            self.bear_wait_counter -= 1
+            if self.bear_wait_counter <= 0 or high_px > self.bear_div_pivot_high:
+                self.bear_div_pending = False
+
+        return sig
+
+
 def make_strategy(strategy_id: str) -> StrategyStreamer:
     """Factory for supported frozen strategies."""
     if strategy_id == "force_index":
         return ForceIndexStreamer()
     if strategy_id == "pvo_macd":
         return PVOMACDStreamer()
+    if strategy_id == "vo_div":
+        return VODivergenceStreamer()
     raise ValueError(f"Unknown strategy_id: {strategy_id}")
 
 

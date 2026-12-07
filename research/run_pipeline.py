@@ -311,8 +311,11 @@ def make_charts(
     plt.close(fig)
 
     # 2. Selection Net Return % by Asset x Strategy (1h & best TF comparison)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), sharey=True)
-    for ax, strat in zip(axes, ["force_index", "pvo_macd"]):
+    strats_list = sorted(df_results["strategy"].unique())
+    fig, axes = plt.subplots(1, len(strats_list), figsize=(6.5 * max(1, len(strats_list)), 4.5), sharey=True)
+    if len(strats_list) == 1:
+        axes = [axes]
+    for ax, strat in zip(axes, strats_list):
         sub = df_results[(df_results["strategy"] == strat) & (df_results["timeframe"] == "1h")].sort_values("net_return_pct")
         colors = ["#2ca02c" if v > 0 else "#d62728" for v in sub["net_return_pct"]]
         ax.barh(sub["symbol"], sub["net_return_pct"], color=colors)

@@ -13,3 +13,10 @@ pvo_macd,45m,0.8916,0.0,124,0.4,-137042.08,-12372.17,0.8924,0.8044,81.5,False,Tr
 pvo_macd,1h,0.8924,0.1,95,0.2,-111313.32,-10972.44,0.9478,0.8351,73.5,False,False,False,False,False,False,False,False
 pvo_macd,2h,0.9478,0.4,47,0.6,-83603.78,-9427.15,1.0402,0.8821,84.5,False,False,True,False,False,False,False,False
 pvo_macd,4h,1.0402,0.7,25,1.0,-107130.27,-9352.54,0.9478,0.9983,94.5,False,False,True,False,False,False,False,False
+vo_div,5m,0.7083,0.0,487,0.0,-116115.17,-11676.53,0.701,0.5085,53.0,False,True,False,False,False,False,False,False
+vo_div,15m,0.701,0.0,139,0.0,-112503.27,-11386.76,0.7883,0.5653,3.5,False,True,False,False,False,False,False,False
+vo_div,30m,0.7883,0.2,60,0.2,-113343.82,-9723.52,0.8178,0.7006,18.5,False,False,False,False,False,False,False,False
+vo_div,45m,0.8178,0.1,48,0.4,-92751.58,-9248.56,0.8242,0.7267,27.5,False,False,False,False,False,False,False,False
+vo_div,1h,0.8242,0.1,39,0.0,-110169.82,-11984.52,0.8582,0.7548,30.5,False,False,False,False,False,False,False,False
+vo_div,2h,0.8582,0.4,18,0.6,-93833.05,-8426.06,1.1723,0.8121,41.5,False,False,True,False,True,False,False,False
+vo_div,4h,1.1723,0.7,7,0.6,-71466.41,-11777.24,0.8582,1.1223,92.0,True,False,True,False,False,True,False,False

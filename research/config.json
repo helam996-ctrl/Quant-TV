@@ -35,6 +35,26 @@
         "rr_ratio": 2.0,
         "exit_on_opp": true
       }
+    },
+    {
+      "id": "vo_div",
+      "name": "VO Divergence Strategy",
+      "params": {
+        "vo_fast_len": 5,
+        "vo_slow_len": 10,
+        "vo_mode": "Percentage",
+        "pivot_left": 5,
+        "pivot_right": 3,
+        "min_bar_dist": 5,
+        "max_bar_dist": 60,
+        "confirm_window": 15,
+        "sr_lookback": 15,
+        "swing_len": 10,
+        "sl_buffer_pct": 0.15,
+        "tp_mode": "Risk/Reward Ratio",
+        "rr_ratio": 2.0,
+        "exit_on_opp_div": true
+      }
     }
   ],
   "asset_selection_rule": {

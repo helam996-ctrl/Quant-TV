@@ -541,6 +541,7 @@ export default function TradingViewQuantPage() {
   const strategies = overview?.config?.strategies ?? [
     { id: "force_index", name: "Force Index Divergence Reversal" },
     { id: "pvo_macd", name: "PVO-MACD Strategy" },
+    { id: "vo_div", name: "VO Divergence Strategy" },
   ];
 
   const allStats = chartData?.summary?.all;
@@ -871,7 +872,7 @@ export default function TradingViewQuantPage() {
               setTesterExpanded(false);
               setActiveTab("funnel");
             }}
-            title="Research Funnel (14)"
+            title={`Research Funnel (${overview?.funnel_rows?.length || 21})`}
           >
             <Filter size={16} />
           </button>
@@ -998,7 +999,7 @@ export default function TradingViewQuantPage() {
                     ["overview", "Overview"],
                     ["summary", "Performance Summary"],
                     ["trades", `List of Trades (${trades.length})`],
-                    ["funnel", `Research Funnel (14)`],
+                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 21})`],
                     ["yearly", "Yearly & 1h Live Sim"],
                     ["data", "Data & Ledger"],
                   ] as [TabKey, string][]
