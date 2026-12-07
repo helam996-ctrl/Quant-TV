@@ -41,6 +41,17 @@ export interface TradeItem {
   exit_reason: string;
 }
 
+export interface LiveOpenPosition {
+  id: number;
+  side: "Long" | "Short";
+  entry_time: number;
+  entry_price: number;
+  sl_price: number | null;
+  tp_price: number | null;
+  qty: number;
+  unrealized_usd: number;
+}
+
 interface Props {
   symbol: string;
   timeframe: string;
@@ -49,6 +60,8 @@ interface Props {
   sma50: { time: number; value: number }[];
   trades: TradeItem[];
   selectedTrade: TradeItem | null;
+  liveOpenPosition?: LiveOpenPosition | null;
+  isLiveSim?: boolean;
   showMarkers: boolean;
   showSma: boolean;
   tickSize: number;
@@ -68,6 +81,8 @@ export default function TradingChart({
   sma50,
   trades,
   selectedTrade,
+  liveOpenPosition = null,
+  isLiveSim = false,
   showMarkers,
   showSma,
   tickSize,
@@ -88,7 +103,7 @@ export default function TradingChart({
     if (!containerRef.current) return;
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { color: "#131722" },
+        background: { color: "#0d1117" },
         textColor: "#b2b5be",
         fontSize: 11,
       },
@@ -220,6 +235,15 @@ export default function TradingChart({
           });
         }
       }
+      if (liveOpenPosition && liveOpenPosition.entry_time >= minT && liveOpenPosition.entry_time <= maxT) {
+        markers.push({
+          time: liveOpenPosition.entry_time as Time,
+          position: liveOpenPosition.side === "Long" ? "belowBar" : "aboveBar",
+          color: liveOpenPosition.side === "Long" ? "#089981" : "#f23645",
+          shape: liveOpenPosition.side === "Long" ? "arrowUp" : "arrowDown",
+          text: `${liveOpenPosition.side === "Long" ? "L" : "S"}#${liveOpenPosition.id}`,
+        });
+      }
       markers.sort((a, b) => Number(a.time) - Number(b.time));
       cs.setMarkers(markers);
     } else {
@@ -228,15 +252,16 @@ export default function TradingChart({
 
     if (!selectedTrade && candles.length > 0) {
       const len = candles.length;
-      const fromIdx = Math.max(0, len - 320);
+      const windowBars = isLiveSim ? 180 : 320;
+      const fromIdx = Math.max(0, len - windowBars);
       chart.timeScale().setVisibleRange({
         from: candles[fromIdx].time as Time,
         to: candles[len - 1].time as Time,
       });
     }
-  }, [candles, sma50, trades, showMarkers, showSma, strategy, tickSize, selectedTrade]);
+  }, [candles, sma50, trades, liveOpenPosition, isLiveSim, showMarkers, showSma, strategy, tickSize, selectedTrade]);
 
-  // Draw Entry / SL / TP price lines & zoom to selected trade
+  // Draw Entry / SL / TP price lines & zoom to selected trade or live open position
   useEffect(() => {
     const cs = candleSeriesRef.current;
     const chart = chartRef.current;
@@ -247,44 +272,45 @@ export default function TradingChart({
     }
     priceLinesRef.current = [];
 
-    if (!selectedTrade) return;
+    const activePos = selectedTrade ?? liveOpenPosition;
+    if (!activePos) return;
 
     const entryLine = cs.createPriceLine({
-      price: selectedTrade.entry_price,
+      price: activePos.entry_price,
       color: "#2962ff",
       lineWidth: 1,
       lineStyle: 0,
       axisLabelVisible: true,
-      title: `Entry #${selectedTrade.id}`,
+      title: `${selectedTrade ? "Entry" : "LIVE"} #${activePos.id}`,
     });
     priceLinesRef.current.push(entryLine);
 
-    if (selectedTrade.sl_price !== null) {
+    if (activePos.sl_price !== null) {
       priceLinesRef.current.push(
         cs.createPriceLine({
-          price: selectedTrade.sl_price,
+          price: activePos.sl_price,
           color: "#f23645",
           lineWidth: 1,
           lineStyle: 2,
           axisLabelVisible: true,
-          title: `SL #${selectedTrade.id}`,
+          title: `SL #${activePos.id}`,
         })
       );
     }
-    if (selectedTrade.tp_price !== null) {
+    if (activePos.tp_price !== null) {
       priceLinesRef.current.push(
         cs.createPriceLine({
-          price: selectedTrade.tp_price,
+          price: activePos.tp_price,
           color: "#089981",
           lineWidth: 1,
           lineStyle: 2,
           axisLabelVisible: true,
-          title: `TP #${selectedTrade.id}`,
+          title: `TP #${activePos.id}`,
         })
       );
     }
 
-    if (candles.length > 0) {
+    if (selectedTrade && candles.length > 0) {
       const span = Math.max(3600 * 6, (selectedTrade.exit_time - selectedTrade.entry_time) * 1.4);
       const fromT = Math.max(candles[0].time, selectedTrade.entry_time - span);
       const toT = Math.min(candles[candles.length - 1].time, selectedTrade.exit_time + span);
@@ -292,7 +318,7 @@ export default function TradingChart({
         chart.timeScale().setVisibleRange({ from: fromT as Time, to: toT as Time });
       }
     }
-  }, [selectedTrade, candles]);
+  }, [selectedTrade, liveOpenPosition, candles]);
 
   const activeBar = hoverBar ?? (candles.length > 0 ? candles[candles.length - 1] : null);
   const up = activeBar ? activeBar.close >= activeBar.open : true;
@@ -321,6 +347,34 @@ export default function TradingChart({
           <span className="muted">Trades shown: {trades.length}</span>
         </div>
       </div>
+
+      {!selectedTrade && liveOpenPosition && (
+        <div className="tv-trade-ticket mono" style={{ borderColor: "#2962ff" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
+            <span>
+              <strong>LIVE POS #{liveOpenPosition.id}</strong>{" "}
+              <span className={`tv-pill ${liveOpenPosition.side === "Long" ? "green" : "red"}`}>
+                {liveOpenPosition.side}
+              </span>
+            </span>
+            <span className="tv-pill blue">OPEN</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "3px 10px" }}>
+            <span className="muted">Entry:</span><span>{fmtPrice(liveOpenPosition.entry_price, tickSize)}</span>
+            <span className="muted">Qty:</span><span>{liveOpenPosition.qty.toFixed(4)}</span>
+            <span className="muted">SL / TP:</span>
+            <span>
+              <span className="neg">{liveOpenPosition.sl_price ? fmtPrice(liveOpenPosition.sl_price, tickSize) : "—"}</span>
+              {" / "}
+              <span className="pos">{liveOpenPosition.tp_price ? fmtPrice(liveOpenPosition.tp_price, tickSize) : "—"}</span>
+            </span>
+            <span className="muted">Unrealized:</span>
+            <span className={liveOpenPosition.unrealized_usd >= 0 ? "pos" : "neg"}>
+              {liveOpenPosition.unrealized_usd >= 0 ? "+" : ""}${liveOpenPosition.unrealized_usd.toFixed(2)}
+            </span>
+          </div>
+        </div>
+      )}
 
       {selectedTrade && (
         <div className="tv-trade-ticket mono">

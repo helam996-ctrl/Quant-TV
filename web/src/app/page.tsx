@@ -15,10 +15,16 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
   ShieldCheck,
+  SkipForward,
+  StepForward,
   TrendingUp,
 } from "lucide-react";
-import TradingChart, { Candle, TradeItem } from "@/components/TradingChart";
+import TradingChart, { Candle, LiveOpenPosition, TradeItem } from "@/components/TradingChart";
 import EquityChart from "@/components/EquityChart";
 
 interface AssetConfig {
@@ -177,6 +183,12 @@ export default function TradingViewQuantPage() {
   const [loadingChart, setLoadingChart] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Interactive Live Trading Simulation (Bar-by-Bar Replay)
+  const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
+  const [livePlaying, setLivePlaying] = useState<boolean>(false);
+  const [liveSpeed, setLiveSpeed] = useState<number>(5);
+  const [liveCursor, setLiveCursor] = useState<number>(0);
+
   const centerColRef = useRef<HTMLDivElement | null>(null);
   const draggingSplit = useRef<boolean>(false);
 
@@ -274,6 +286,7 @@ export default function TradingViewQuantPage() {
       if (next.stress !== undefined) setStress(next.stress);
       setSelectedTradeId(null);
       setCenterTime(null);
+      setLivePlaying(false);
     },
     []
   );
@@ -298,7 +311,161 @@ export default function TradingViewQuantPage() {
     };
   }, []);
 
-  const trades = chartData?.trades ?? [];
+  // Clamp/initialize Live Simulation cursor when chartData updates
+  useEffect(() => {
+    const total = chartData?.candles?.length ?? 0;
+    if (!total) return;
+    if (liveSimActive) {
+      setLiveCursor((prev) => {
+        if (prev > 0 && prev < total) return prev;
+        const firstTrTime = chartData?.trades?.[0]?.entry_time;
+        if (firstTrTime) {
+          const idx = chartData!.candles.findIndex((c) => c.time >= firstTrTime);
+          if (idx > 20) return Math.max(20, idx - 15);
+        }
+        return Math.min(80, total - 1);
+      });
+    } else {
+      setLiveCursor(total - 1);
+    }
+  }, [chartData, liveSimActive]);
+
+  // Live Simulation playback timer
+  useEffect(() => {
+    if (!liveSimActive || !livePlaying) return;
+    const total = chartData?.candles?.length ?? 0;
+    if (total <= 1) return;
+    const timer = window.setInterval(() => {
+      setLiveCursor((prev) => {
+        const next = prev + liveSpeed;
+        if (next >= total - 1) {
+          setLivePlaying(false);
+          return total - 1;
+        }
+        return next;
+      });
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [liveSimActive, livePlaying, liveSpeed, chartData]);
+
+  const toggleLiveSim = useCallback(() => {
+    const total = chartData?.candles?.length ?? 0;
+    if (!liveSimActive) {
+      setSelectedTradeId(null);
+      let startIdx = Math.min(80, Math.max(0, total - 1));
+      const firstTrTime = chartData?.trades?.[0]?.entry_time;
+      if (firstTrTime && total > 0) {
+        const idx = chartData!.candles.findIndex((c) => c.time >= firstTrTime);
+        if (idx > 20) startIdx = Math.max(20, idx - 15);
+      }
+      setLiveCursor(startIdx);
+      setLiveSimActive(true);
+      setLivePlaying(true);
+    } else {
+      setLivePlaying(false);
+      setLiveSimActive(false);
+      setLiveCursor(Math.max(0, total - 1));
+    }
+  }, [chartData, liveSimActive]);
+
+  const stepNextTradeReplay = useCallback(() => {
+    if (!chartData?.candles?.length) return;
+    const curTime = chartData.candles[Math.min(liveCursor, chartData.candles.length - 1)]?.time ?? 0;
+    const nextTrade = chartData.trades.find((t) => t.entry_time > curTime) ?? chartData.trades.find((t) => t.exit_time > curTime);
+    if (!nextTrade) {
+      setLiveCursor(chartData.candles.length - 1);
+      setLivePlaying(false);
+      return;
+    }
+    const targetTime = nextTrade.entry_time > curTime ? nextTrade.entry_time : nextTrade.exit_time;
+    const idx = chartData.candles.findIndex((c) => c.time >= targetTime);
+    if (idx >= 0) setLiveCursor(idx);
+  }, [chartData, liveCursor]);
+
+  const allCandles = chartData?.candles ?? [];
+  const allSma50 = chartData?.sma50 ?? [];
+  const allTradesRaw = chartData?.trades ?? [];
+
+  const effectiveCandles = useMemo(() => {
+    if (!liveSimActive || allCandles.length === 0) return allCandles;
+    const end = Math.max(1, Math.min(allCandles.length, liveCursor + 1));
+    return allCandles.slice(0, end);
+  }, [liveSimActive, allCandles, liveCursor]);
+
+  const currentReplayBar = effectiveCandles.length > 0 ? effectiveCandles[effectiveCandles.length - 1] : null;
+  const currentReplayTime = currentReplayBar?.time ?? 0;
+
+  const effectiveSma50 = useMemo(() => {
+    if (!liveSimActive || !currentReplayTime) return allSma50;
+    return allSma50.filter((p) => p.time <= currentReplayTime);
+  }, [liveSimActive, allSma50, currentReplayTime]);
+
+  const trades = useMemo(() => {
+    if (!liveSimActive || !currentReplayTime) return allTradesRaw;
+    return allTradesRaw.filter((t) => t.exit_time <= currentReplayTime);
+  }, [liveSimActive, allTradesRaw, currentReplayTime]);
+
+  const liveOpenPosition: LiveOpenPosition | null = useMemo(() => {
+    if (!liveSimActive || !currentReplayBar) return null;
+    const openTr = allTradesRaw.find(
+      (t) => t.entry_time <= currentReplayBar.time && currentReplayBar.time < t.exit_time
+    );
+    if (!openTr) return null;
+    const priceDiff =
+      openTr.side === "Long"
+        ? currentReplayBar.close - openTr.entry_price
+        : openTr.entry_price - currentReplayBar.close;
+    const unrealized = priceDiff * openTr.qty;
+    return {
+      id: openTr.id,
+      side: openTr.side,
+      entry_time: openTr.entry_time,
+      entry_price: openTr.entry_price,
+      sl_price: openTr.sl_price,
+      tp_price: openTr.tp_price,
+      qty: openTr.qty,
+      unrealized_usd: unrealized,
+    };
+  }, [liveSimActive, allTradesRaw, currentReplayBar]);
+
+  const effectiveEquity = useMemo(() => {
+    const rawEq = chartData?.equity ?? [];
+    if (!liveSimActive || !currentReplayTime) return rawEq;
+    return rawEq.filter((e) => e.time <= currentReplayTime);
+  }, [chartData, liveSimActive, currentReplayTime]);
+
+  const liveStats = useMemo(() => {
+    if (!liveSimActive) return null;
+    const n = trades.length;
+    const wins = trades.filter((t) => t.net_pnl_usd > 0);
+    const losses = trades.filter((t) => t.net_pnl_usd <= 0);
+    const gp = wins.reduce((s, t) => s + t.net_pnl_usd, 0);
+    const gl = losses.reduce((s, t) => s + t.net_pnl_usd, 0);
+    const realized = trades.reduce((s, t) => s + t.net_pnl_usd, 0);
+    const fees = trades.reduce((s, t) => s + t.fees_usd, 0);
+    const funding = trades.reduce((s, t) => s + t.funding_paid_usd, 0);
+    const pf = gl < 0 ? gp / Math.abs(gl) : gp > 0 ? 999 : 0;
+    const aw = wins.length ? gp / wins.length : 0;
+    const al = losses.length ? gl / losses.length : 0;
+    const unrealized = liveOpenPosition?.unrealized_usd ?? 0;
+    const totalEquity = 10000 + realized + unrealized;
+    return {
+      trades: n,
+      wins: wins.length,
+      losses: losses.length,
+      win_rate_pct: n ? (100 * wins.length) / n : 0,
+      net_pnl: realized,
+      unrealized_pnl: unrealized,
+      equity: totalEquity,
+      profit_factor: pf,
+      avg_trade: n ? realized / n : 0,
+      win_loss_ratio: al < 0 ? Math.abs(aw / al) : aw > 0 ? 999 : 0,
+      fees,
+      funding,
+      longs: trades.filter((t) => t.side === "Long").length,
+      shorts: trades.filter((t) => t.side === "Short").length,
+    };
+  }, [liveSimActive, trades, liveOpenPosition]);
 
   const filteredTrades = useMemo(() => {
     return trades.filter((t) => {
@@ -468,9 +635,24 @@ export default function TradingViewQuantPage() {
           >
             {stress ? "Cost: Stress 2x" : "Cost: Base"}
           </button>
+
+          {/* Interactive Live Trading Simulation Replay */}
+          <button
+            className={`tv-btn ${liveSimActive ? "primary" : ""}`}
+            style={
+              liveSimActive
+                ? { background: "#089981", borderColor: "#089981", color: "#fff" }
+                : undefined
+            }
+            onClick={toggleLiveSim}
+            disabled={!chartData || allCandles.length === 0}
+            title="Start/Stop Candle-by-Candle Live Trading Simulation Replay"
+          >
+            <Radio size={13} /> {liveSimActive ? "Exit Live Sim" : "Live Sim"}
+          </button>
         </div>
 
-        {/* Right Controls: Trade Stepper + Guards */}
+        {/* Right Watchlist Button */}
         <div className="tv-group">
           <div className="tv-group" style={{ gap: 3 }}>
             <button
@@ -520,6 +702,119 @@ export default function TradingViewQuantPage() {
           </button>
         </div>
       </header>
+
+      {/* Interactive Live Trading Simulation Replay Bar */}
+      {liveSimActive && chartData && (
+        <div
+          style={{
+            background: "#121722",
+            borderBottom: "1px solid #2a2e39",
+            padding: "6px 12px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            flexShrink: 0,
+          }}
+        >
+          <div className="tv-group" style={{ gap: 6 }}>
+            <span className="tv-pill green" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Radio size={11} /> LIVE SIM REPLAY
+            </span>
+            <button
+              className={`tv-btn ${livePlaying ? "stress-on" : "primary"}`}
+              onClick={() => setLivePlaying((p) => !p)}
+            >
+              {livePlaying ? <Pause size={12} /> : <Play size={12} />}
+              {livePlaying ? "Pause" : "Play"}
+            </button>
+            <button
+              className="tv-btn"
+              onClick={() => {
+                setLivePlaying(false);
+                setLiveCursor((c) => Math.min(allCandles.length - 1, c + 1));
+              }}
+              title="Advance 1 Candle"
+            >
+              <StepForward size={12} /> +1 Bar
+            </button>
+            <button
+              className="tv-btn"
+              onClick={stepNextTradeReplay}
+              title="Jump to Next Trade Entry / Exit"
+            >
+              <SkipForward size={12} /> Next Trade
+            </button>
+            <button
+              className="tv-btn"
+              onClick={() => {
+                setLivePlaying(false);
+                setLiveCursor(Math.min(50, Math.max(0, allCandles.length - 1)));
+              }}
+              title="Reset Simulation to Start"
+            >
+              <RotateCcw size={12} /> Reset
+            </button>
+
+            <div className="tv-sep" />
+            <span className="muted" style={{ fontSize: 11 }}>Speed:</span>
+            {[1, 5, 15, 50].map((sp) => (
+              <button
+                key={sp}
+                className={`tv-tf-btn ${liveSpeed === sp ? "active" : ""}`}
+                onClick={() => setLiveSpeed(sp)}
+              >
+                {sp}x
+              </button>
+            ))}
+
+            <input
+              type="range"
+              min={1}
+              max={Math.max(1, allCandles.length - 1)}
+              value={Math.min(liveCursor, Math.max(1, allCandles.length - 1))}
+              onChange={(e) => {
+                setLivePlaying(false);
+                setLiveCursor(Number(e.target.value));
+              }}
+              style={{ width: 150, accentColor: "#2962ff", cursor: "pointer" }}
+              title="Scrub Live Simulation Bar"
+            />
+          </div>
+
+          <div className="tv-group mono" style={{ gap: 12, fontSize: 11.5 }}>
+            <span className="muted">
+              Clock:{" "}
+              <b style={{ color: "#d1d4dc" }}>
+                {currentReplayBar ? fmtTime(currentReplayBar.time) : "—"}
+              </b>{" "}
+              ({liveCursor + 1}/{allCandles.length})
+            </span>
+            <span>
+              Equity:{" "}
+              <b className={(liveStats?.equity ?? 10000) >= 10000 ? "pos" : "neg"}>
+                ${fmtNum(liveStats?.equity ?? 10000, 2)}
+              </b>
+            </span>
+            <span>
+              Realized:{" "}
+              <b className={(liveStats?.net_pnl ?? 0) >= 0 ? "pos" : "neg"}>
+                {fmtUsd(liveStats?.net_pnl ?? 0)}
+              </b>
+            </span>
+            {liveOpenPosition ? (
+              <span className={`tv-pill ${liveOpenPosition.side === "Long" ? "green" : "red"}`}>
+                OPEN {liveOpenPosition.side.toUpperCase()} #{liveOpenPosition.id} @{" "}
+                {fmtPrice(liveOpenPosition.entry_price, chartData.meta.tick_size)} (uPnL:{" "}
+                {fmtUsd(liveOpenPosition.unrealized_usd)})
+              </span>
+            ) : (
+              <span className="muted">Position: FLAT</span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Workspace */}
       <div className="tv-workspace">
@@ -618,10 +913,12 @@ export default function TradingViewQuantPage() {
                     strategies.find((s) => s.id === chartData.meta.strategy)?.name ??
                     chartData.meta.strategy
                   }
-                  candles={chartData.candles}
-                  sma50={chartData.sma50}
-                  trades={chartData.trades}
+                  candles={effectiveCandles}
+                  sma50={effectiveSma50}
+                  trades={trades}
                   selectedTrade={selectedTrade}
+                  liveOpenPosition={liveOpenPosition}
+                  isLiveSim={liveSimActive}
                   showMarkers={showMarkers}
                   showSma={showSma}
                   tickSize={chartData.meta.tick_size}
@@ -740,39 +1037,51 @@ export default function TradingViewQuantPage() {
                 <div>
                   <div className="tv-kpi-row">
                     <div className="tv-kpi">
-                      <div className="tv-kpi-l">Net Profit (Selection)</div>
-                      <div className={`tv-kpi-v ${(allStats?.net_pnl ?? 0) >= 0 ? "pos" : "neg"}`}>
-                        {fmtUsd(allStats?.net_pnl)}
+                      <div className="tv-kpi-l">{liveSimActive ? "Live Sim Net Profit" : "Net Profit (Selection)"}</div>
+                      <div
+                        className={`tv-kpi-v ${
+                          ((liveSimActive ? liveStats?.net_pnl : allStats?.net_pnl) ?? 0) >= 0 ? "pos" : "neg"
+                        }`}
+                      >
+                        {fmtUsd(liveSimActive ? liveStats?.net_pnl : allStats?.net_pnl)}
                       </div>
                       <div className="tv-kpi-s mono">
-                        {fmtNum(metrics.net_return_pct)}% on $10,000
+                        {liveSimActive
+                          ? `Equity: $${fmtNum(liveStats?.equity ?? 10000)}`
+                          : `${fmtNum(metrics.net_return_pct)}% on $10,000`}
                       </div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Total Closed Trades</div>
-                      <div className="tv-kpi-v">{allStats?.trades ?? 0}</div>
+                      <div className="tv-kpi-v">{liveSimActive ? liveStats?.trades ?? 0 : allStats?.trades ?? 0}</div>
                       <div className="tv-kpi-s mono">
-                        L: {longStats?.trades ?? 0} / S: {shortStats?.trades ?? 0}
+                        L: {liveSimActive ? liveStats?.longs ?? 0 : longStats?.trades ?? 0} / S:{" "}
+                        {liveSimActive ? liveStats?.shorts ?? 0 : shortStats?.trades ?? 0}
                       </div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Percent Profitable</div>
-                      <div className="tv-kpi-v">{fmtNum(allStats?.win_rate_pct)}%</div>
+                      <div className="tv-kpi-v">
+                        {fmtNum(liveSimActive ? liveStats?.win_rate_pct : allStats?.win_rate_pct)}%
+                      </div>
                       <div className="tv-kpi-s mono">
-                        {allStats?.wins ?? 0}W / {allStats?.losses ?? 0}L
+                        {liveSimActive ? liveStats?.wins ?? 0 : allStats?.wins ?? 0}W /{" "}
+                        {liveSimActive ? liveStats?.losses ?? 0 : allStats?.losses ?? 0}L
                       </div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Profit Factor</div>
                       <div
                         className={`tv-kpi-v ${
-                          (allStats?.profit_factor ?? 0) >= 1 ? "pos" : "neg"
+                          ((liveSimActive ? liveStats?.profit_factor : allStats?.profit_factor) ?? 0) >= 1
+                            ? "pos"
+                            : "neg"
                         }`}
                       >
-                        {fmtNum(allStats?.profit_factor, 3)}
+                        {fmtNum(liveSimActive ? liveStats?.profit_factor : allStats?.profit_factor, 3)}
                       </div>
                       <div className="tv-kpi-s mono">
-                        W/L Ratio: {fmtNum(allStats?.win_loss_ratio, 2)}
+                        W/L Ratio: {fmtNum(liveSimActive ? liveStats?.win_loss_ratio : allStats?.win_loss_ratio, 2)}
                       </div>
                     </div>
                     <div className="tv-kpi">
@@ -786,11 +1095,16 @@ export default function TradingViewQuantPage() {
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Avg Trade / Fees+Fund</div>
-                      <div className={`tv-kpi-v ${(allStats?.avg_trade ?? 0) >= 0 ? "pos" : "neg"}`}>
-                        {fmtUsd(allStats?.avg_trade)}
+                      <div
+                        className={`tv-kpi-v ${
+                          ((liveSimActive ? liveStats?.avg_trade : allStats?.avg_trade) ?? 0) >= 0 ? "pos" : "neg"
+                        }`}
+                      >
+                        {fmtUsd(liveSimActive ? liveStats?.avg_trade : allStats?.avg_trade)}
                       </div>
                       <div className="tv-kpi-s mono">
-                        Fees: ${fmtNum(allStats?.fees)} | Fund: ${fmtNum(allStats?.funding)}
+                        Fees: ${fmtNum(liveSimActive ? liveStats?.fees : allStats?.fees)} | Fund: $
+                        {fmtNum(liveSimActive ? liveStats?.funding : allStats?.funding)}
                       </div>
                     </div>
                   </div>
@@ -798,7 +1112,7 @@ export default function TradingViewQuantPage() {
                   {/* Equity Chart */}
                   <div
                     style={{
-                      background: "#181c27",
+                      background: "#121722",
                       border: "1px solid #2a2e39",
                       borderRadius: 6,
                       padding: 10,
@@ -814,7 +1128,8 @@ export default function TradingViewQuantPage() {
                       }}
                     >
                       <span style={{ fontWeight: 700 }}>
-                        Equity Curve — {symbol} {timeframe} ({stress ? "Stress 2x Costs" : "Base 0.045% Taker + Slip + Funding"})
+                        {liveSimActive ? "Live Sim " : ""}Equity Curve — {symbol} {timeframe} (
+                        {stress ? "Stress 2x Costs" : "Base 0.045% Taker + Slip + Funding"})
                       </span>
                       <div className="tv-group mono muted" style={{ fontSize: 11, gap: 12 }}>
                         <span>SL: {chartData?.meta.exits_sl ?? 0}</span>
@@ -828,7 +1143,7 @@ export default function TradingViewQuantPage() {
                         </span>
                       </div>
                     </div>
-                    {chartData && <EquityChart data={chartData.equity} />}
+                    {chartData && <EquityChart data={effectiveEquity} />}
                   </div>
                 </div>
               )}
@@ -1125,48 +1440,146 @@ export default function TradingViewQuantPage() {
 
               {/* TAB 5: YEARLY & 1H LIVE SIM */}
               {activeTab === "yearly" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <div className="muted" style={{ fontSize: 11.5 }}>
-                    Exploratory Full-Sample (2019–2026) 1h TradingView Replay vs 1m Tick-by-Tick Live Simulator for{" "}
-                    <b style={{ color: "#d1d4dc" }}>{strategy}</b>. (Shown for transparency; Selection Funnel uses 2019–2023 only.)
+                    Full-Sample (2019–2026) <b style={{ color: "#d1d4dc" }}>Live 1m Tick-by-Tick Simulation</b> vs{" "}
+                    <b style={{ color: "#d1d4dc" }}>TradingView 1h Bar-Close Replay</b> across all 10 perpetuals for{" "}
+                    <b style={{ color: "#7aa2ff" }}>{strategy}</b>. Use the <b style={{ color: "#26c6a9" }}>Live Sim</b>{" "}
+                    button in the top toolbar to replay candles &amp; trades tick/bar-by-bar directly on the chart.
                   </div>
+
+                  {/* Yearly Aggregate Paired Comparison */}
                   <div className="tv-table-wrap">
                     <table className="tv-table">
                       <thead>
                         <tr>
                           <th className="left">Year</th>
-                          <th>TV 1h Trades</th>
-                          <th>TV 1h Net P&amp;L</th>
-                          <th>TV 1h PF</th>
+                          <th>Coins</th>
                           <th>Live 1m Trades</th>
                           <th>Live 1m Net P&amp;L</th>
                           <th>Live 1m PF</th>
+                          <th>Live 1m Win %</th>
+                          <th>TV 1h Trades</th>
+                          <th>TV 1h Net P&amp;L</th>
+                          <th>TV 1h PF</th>
+                          <th className="left">Best / Worst Coin (Live 1m)</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(legacyData?.yearly_aggregate ?? []).length === 0 ? (
-                          <tr>
-                            <td colSpan={7} className="left muted">
-                              Loading yearly exploratory comparison...
-                            </td>
-                          </tr>
-                        ) : (
-                          (legacyData?.yearly_aggregate ?? []).map((row, idx) => (
-                            <tr key={idx}>
-                              <td className="left">{String(row.year ?? row.Year ?? "—")}</td>
-                              <td>{String(row.tv_trades ?? row.tv_1h_trades ?? "—")}</td>
-                              <td className={Number(row.tv_net_pnl ?? row.tv_1h_net_pnl ?? 0) >= 0 ? "pos" : "neg"}>
-                                {fmtUsd(row.tv_net_pnl ?? row.tv_1h_net_pnl)}
+                        {(() => {
+                          const raw = legacyData?.yearly_aggregate ?? [];
+                          if (raw.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan={10} className="left muted">
+                                  Loading 1m Live Tick-by-Tick &amp; TV 1h yearly simulation data...
+                                </td>
+                              </tr>
+                            );
+                          }
+                          const byYear = new Map<
+                            string,
+                            { live?: Record<string, unknown>; tv?: Record<string, unknown> }
+                          >();
+                          for (const r of raw) {
+                            const yr = String(r.year ?? "");
+                            if (!yr) continue;
+                            const entry = byYear.get(yr) ?? {};
+                            if (String(r.mode) === "Live 1m") entry.live = r;
+                            else if (String(r.mode) === "TV 1h") entry.tv = r;
+                            byYear.set(yr, entry);
+                          }
+                          return Array.from(byYear.entries())
+                            .sort((a, b) => Number(a[0]) - Number(b[0]))
+                            .map(([yr, { live, tv }]) => {
+                              const lNet = Number(live?.net_profit ?? 0);
+                              const tNet = Number(tv?.net_profit ?? 0);
+                              return (
+                                <tr key={yr}>
+                                  <td className="left" style={{ fontWeight: 700 }}>{yr}</td>
+                                  <td>{String(live?.coins_active ?? tv?.coins_active ?? "—")}</td>
+                                  <td>{live ? Number(live.trades).toLocaleString() : "—"}</td>
+                                  <td className={lNet >= 0 ? "pos" : "neg"}>
+                                    {live ? `${fmtUsd(lNet)} (${fmtNum(live.net_profit_pct)}%)` : "—"}
+                                  </td>
+                                  <td>{live ? fmtNum(live.profit_factor, 3) : "—"}</td>
+                                  <td>{live ? `${fmtNum(live.win_rate_pct, 1)}%` : "—"}</td>
+                                  <td>{tv ? Number(tv.trades).toLocaleString() : "—"}</td>
+                                  <td className={tNet >= 0 ? "pos" : "neg"}>
+                                    {tv ? `${fmtUsd(tNet)} (${fmtNum(tv.net_profit_pct)}%)` : "—"}
+                                  </td>
+                                  <td>{tv ? fmtNum(tv.profit_factor, 3) : "—"}</td>
+                                  <td className="left">
+                                    {live ? (
+                                      <span>
+                                        <span className="pos">
+                                          {String(live.best_coin)} {fmtNum(live.best_coin_pct, 1)}%
+                                        </span>{" "}
+                                        /{" "}
+                                        <span className="neg">
+                                          {String(live.worst_coin)} {fmtNum(live.worst_coin_pct, 1)}%
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      "—"
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            });
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Per-Coin Live 1m Tick-by-Tick vs TV 1h Table */}
+                  <div className="tv-table-wrap">
+                    <table className="tv-table">
+                      <thead>
+                        <tr>
+                          <th className="left">Coin (2019–2026)</th>
+                          <th>Bars (1h)</th>
+                          <th>Live 1m Trades</th>
+                          <th>Live 1m Net P&amp;L</th>
+                          <th>Live 1m PF</th>
+                          <th>Live 1m Win %</th>
+                          <th>Max DD %</th>
+                          <th>TV 1h Net P&amp;L</th>
+                          <th>TV 1h PF</th>
+                          <th>SL / TP / Opp</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(legacyData?.live_1m ?? []).map((lr, idx) => {
+                          const sym = String(lr.symbol ?? "");
+                          const tr = (legacyData?.tv_1h ?? []).find((x) => String(x.symbol) === sym);
+                          const lAll = (lr.all as Record<string, number>) ?? {};
+                          const tAll = (tr?.all as Record<string, number>) ?? {};
+                          const lNet = Number(lr.net_profit ?? lAll.net_pnl ?? 0);
+                          const tNet = Number(tr?.net_profit ?? tAll.net_pnl ?? 0);
+                          return (
+                            <tr
+                              key={`${sym}-${idx}`}
+                              className={`clickable ${sym === symbol ? "active-row" : ""}`}
+                              onClick={() => handleSelectMarket({ symbol: sym, timeframe: "1h" })}
+                              title={`Load ${sym} 1h on Superchart`}
+                            >
+                              <td className="left" style={{ fontWeight: 700 }}>{sym}</td>
+                              <td>{Number(lr.bars ?? 0).toLocaleString()}</td>
+                              <td>{lAll.trades ?? "—"}</td>
+                              <td className={lNet >= 0 ? "pos" : "neg"}>{fmtUsd(lNet)}</td>
+                              <td>{fmtNum(lAll.profit_factor, 3)}</td>
+                              <td>{fmtNum(lAll.win_rate_pct, 1)}%</td>
+                              <td className="neg">{fmtNum(lr.max_dd_intra_pct, 2)}%</td>
+                              <td className={tNet >= 0 ? "pos" : "neg"}>{tr ? fmtUsd(tNet) : "—"}</td>
+                              <td>{tr ? fmtNum(tAll.profit_factor, 3) : "—"}</td>
+                              <td>
+                                {String(lr.exits_sl ?? 0)} / {String(lr.exits_tp ?? 0)} /{" "}
+                                {String(lr.exits_opp_div ?? 0)}
                               </td>
-                              <td>{fmtNum(row.tv_pf ?? row.tv_1h_pf, 3)}</td>
-                              <td>{String(row.live_trades ?? row.live_1m_trades ?? "—")}</td>
-                              <td className={Number(row.live_net_pnl ?? row.live_1m_net_pnl ?? 0) >= 0 ? "pos" : "neg"}>
-                                {fmtUsd(row.live_net_pnl ?? row.live_1m_net_pnl)}
-                              </td>
-                              <td>{fmtNum(row.live_pf ?? row.live_1m_pf, 3)}</td>
                             </tr>
-                          ))
-                        )}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

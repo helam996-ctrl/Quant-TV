@@ -8,8 +8,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" className="dark" style={{ colorScheme: "dark" }}>
+      <body style={{ backgroundColor: "#0d1117", color: "#d1d4dc" }}>{children}</body>
     </html>
   );
 }

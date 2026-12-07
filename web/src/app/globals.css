@@ -1,7 +1,8 @@
 :root {
-  --tv-bg: #131722;
-  --tv-panel: #1e222d;
-  --tv-panel-2: #181c27;
+  color-scheme: dark;
+  --tv-bg: #0d1117;
+  --tv-panel: #161b26;
+  --tv-panel-2: #121722;
   --tv-border: #2a2e39;
   --tv-text: #d1d4dc;
   --tv-muted: #787b86;
@@ -16,6 +17,7 @@
 
 * { box-sizing: border-box; }
 html, body {
+  color-scheme: dark;
   margin: 0;
   padding: 0;
   background: var(--tv-bg);
@@ -25,6 +27,14 @@ html, body {
   line-height: 1.4;
   height: 100%;
   overflow: hidden;
+}
+
+select, option, input, textarea, button {
+  color-scheme: dark;
+}
+select option {
+  background: #161b26;
+  color: #d1d4dc;
 }
 
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }

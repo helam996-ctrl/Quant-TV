@@ -9,7 +9,7 @@ export default function EquityChart({ data }: { data: { time: number; value: num
   useEffect(() => {
     if (!ref.current) return;
     const chart = createChart(ref.current, {
-      layout: { background: { color: "#181c27" }, textColor: "#9598a1", fontSize: 11 },
+      layout: { background: { color: "#121722" }, textColor: "#9598a1", fontSize: 11 },
       grid: {
         vertLines: { color: "rgba(42, 46, 57, 0.45)" },
         horzLines: { color: "rgba(42, 46, 57, 0.45)" },

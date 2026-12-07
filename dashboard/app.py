@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+WEB_OUT_DIR = ROOT_DIR / "web" / "out"
 
 sys.path.insert(0, str(ROOT_DIR))
 from research.engine import run_backtest_df  # noqa: E402
@@ -31,6 +32,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if (WEB_OUT_DIR / "_next").exists():
+    app.mount("/_next", StaticFiles(directory=WEB_OUT_DIR / "_next"), name="next_assets")
 
 _CHART_CACHE: OrderedDict[tuple[str, str, str, bool], dict] = OrderedDict()
 MAX_CACHE = 12
@@ -52,6 +55,9 @@ def _read_csv_records(path: Path) -> list[dict]:
 
 @app.get("/")
 def serve_index():
+    next_index = WEB_OUT_DIR / "index.html"
+    if next_index.exists():
+        return FileResponse(next_index)
     return FileResponse(STATIC_DIR / "index.html")
 
 
