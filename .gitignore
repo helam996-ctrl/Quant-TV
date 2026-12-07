@@ -1,0 +1,6 @@
+# Large raw & resampled market data parquets
+data/
+# Python bytecode
+__pycache__/
+*.pyc
+.pytest_cache/
