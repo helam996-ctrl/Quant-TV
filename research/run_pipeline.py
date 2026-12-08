@@ -357,6 +357,140 @@ def run_trade_shuffle_monte_carlo(
     }
 
 
+def build_strategy_verdicts(
+    df_funnel: pd.DataFrame,
+    cfg: dict,
+    mc_report: dict | None = None,
+    hold_rows: list[dict] | None = None,
+    live_comp_rows: list[dict] | None = None,
+) -> dict[str, dict]:
+    """Generate per-strategy PASS/FAIL verdict with exact criteria diagnostics."""
+    verdicts: dict[str, dict] = {}
+    if df_funnel is None or df_funnel.empty:
+        return verdicts
+
+    pass_cfg = cfg["pass_criteria"]
+    mc_rows = (mc_report or {}).get("rows", [])
+    hold_rows = hold_rows or []
+    live_comp_rows = live_comp_rows or []
+
+    for st in cfg.get("strategies", []):
+        s_id = st["id"]
+        s_name = st["name"]
+        sub = df_funnel[df_funnel["strategy"] == s_id].copy()
+        if sub.empty:
+            continue
+
+        surv_df = sub[sub["passed_all"] == True]  # noqa: E712
+        passed = len(surv_df) > 0
+        surv_tfs = [str(x) for x in surv_df["timeframe"].tolist()]
+
+        best_row_df = surv_df if passed else sub
+        best_idx = best_row_df["median_pf"].astype(float).idxmax()
+        best = sub.loc[best_idx].to_dict()
+        best_tf = str(best["timeframe"])
+
+        c_defs = [
+            ("C1", f"Median PF >= {pass_cfg['min_median_pf']} & >= {int(pass_cfg['min_pct_assets_pf_gt_1']*100)}% Assets PF > 1", "c1_pf_breadth", f"PF {best['median_pf']:.3f} ({int(round(best['pct_assets_pf_gt_1']*100))}% assets)"),
+            ("C2", f"Min Trades / Asset >= {pass_cfg['min_trades_per_asset']}", "c2_min_trades", f"{int(best['min_trades'])} trades"),
+            ("C3", f"Positive Portfolio Years >= {int(pass_cfg['min_pct_positive_years']*100)}%", "c3_pos_years", f"{int(round(best['pct_positive_years']*100))}% yrs"),
+            ("C4", "Profitable Ex-Top-5 Winners (> $0)", "c4_ex_top5", f"${best['portfolio_ex_top5_usd']:,.2f}"),
+            ("C5", f"Adjacent Timeframe Median PF > {pass_cfg['min_adjacent_tf_median_pf']}", "c5_adj_plateau", f"Adj {best['adj_best_median_pf']:.3f}"),
+            ("C6", f"Stress-Cost (2x Slip + 0.09%) Median PF > {pass_cfg['min_stress_median_pf']}", "c6_stress_pf", f"Stress {best['stress_median_pf']:.3f}"),
+            ("C7", f">= {pass_cfg['min_random_baseline_percentile']}th Percentile vs 200 Random Runs", "c7_random_95", f"{best['random_baseline_pctile']:.1f}%ile"),
+        ]
+        criteria_out = []
+        for code, lbl, col, val_str in c_defs:
+            criteria_out.append(
+                {
+                    "code": code,
+                    "label": lbl,
+                    "passed_tfs": int(sub[col].astype(bool).sum()),
+                    "total_tfs": int(len(sub)),
+                    "best_value": val_str,
+                    "passed_best": bool(best[col]),
+                }
+            )
+
+        reasons: list[str] = []
+        if passed:
+            reasons.append(
+                f"Passed All 7 Stage-3 Gates on {', '.join(surv_tfs)}: Peak median Profit Factor reached {best['median_pf']:.4f} with {int(round(best['pct_assets_pf_gt_1']*100))}% of assets profitable after Base costs and {best['stress_median_pf']:.4f} under 2x Stress costs."
+            )
+            reasons.append(
+                f"Robust Edge & Sample Depth: Minimum {int(best['min_trades'])} trades/asset, {int(round(best['pct_positive_years']*100))}% positive portfolio years, ex-Top-5 PnL ${best['portfolio_ex_top5_usd']:,.2f}, adjacent timeframe PF {best['adj_best_median_pf']:.4f}, and {best['random_baseline_pctile']:.1f}th Monte Carlo percentile."
+            )
+            s_mc = [r for r in mc_rows if r.get("strategy") == s_id]
+            if s_mc:
+                worst_dd95 = max(float(r["mc_p95_drawdown_pct"]) for r in s_mc)
+                worst_p5ret = min(float(r["mc_p5_return_pct"]) for r in s_mc)
+                reasons.append(
+                    f"Post-Stage-3 1,000-Shuffle Monte Carlo: Worst-asset 5th percentile return {worst_p5ret:.2f}%, 95th percentile live-budget drawdown -{worst_dd95:.2f}%."
+                )
+            s_hold = [r for r in hold_rows if r.get("strategy") == s_id]
+            if s_hold:
+                med_h_pf = float(np.median([float(r["profit_factor"]) for r in s_hold]))
+                reasons.append(
+                    f"Stage 4 & 5 Validation Complete: 2024–2025 Holdout median PF = {med_h_pf:.4f} across {len(s_hold)} asset runs; Stage 5 1m latency live simulation logged."
+                )
+            next_action = "Strategy passed Stage 3 and advanced cleanly through Monte Carlo, Holdout (2024–2025), and 1m Live Sim."
+        else:
+            max_pf_row = sub.loc[sub["median_pf"].astype(float).idxmax()]
+            max_stress = float(sub["stress_median_pf"].astype(float).max())
+            max_breadth = int(round(float(sub["pct_assets_pf_gt_1"].astype(float).max()) * 100))
+            ex5_min = float(sub["portfolio_ex_top5_usd"].astype(float).min())
+            ex5_max = float(sub["portfolio_ex_top5_usd"].astype(float).max())
+            low_tr_tfs = [f"{r['timeframe']}({int(r['min_trades'])})" for _, r in sub.iterrows() if not bool(r["c2_min_trades"])]
+            neg_pf_tfs = [f"{r['timeframe']}({r['median_pf']:.3f})" for _, r in sub.iterrows() if float(r["median_pf"]) < 1.0]
+
+            if int(sub["c1_pf_breadth"].astype(bool).sum()) == 0 or int(sub["c6_stress_pf"].astype(bool).sum()) == 0:
+                reasons.append(
+                    f"Negative Expectancy After Costs (C1/C6): Peak median PF was {max_pf_row['median_pf']:.4f} on {max_pf_row['timeframe']} (below {pass_cfg['min_median_pf']} gate) with at most {max_breadth}% assets > 1.0 (need {int(pass_cfg['min_pct_assets_pf_gt_1']*100)}%). Under 2x Stress costs peak PF fell to {max_stress:.4f}."
+                )
+            if int(sub["c4_ex_top5"].astype(bool).sum()) == 0:
+                reasons.append(
+                    f"No Edge Outside Outliers (C4): Excluding the top-5 winning trades left every timeframe unprofitable across the 10-asset portfolio (${ex5_min:,.2f} to ${ex5_max:,.2f})."
+                )
+            if low_tr_tfs:
+                reasons.append(
+                    f"Trade Count / Plateau Breakdown (C2/C5): {', '.join(low_tr_tfs)} fell below {pass_cfg['min_trades_per_asset']} trades/asset, while higher-frequency timeframes ({', '.join(neg_pf_tfs[:4])}) degraded under commission and slippage drag. Adjacent PF passed on {int(sub['c5_adj_plateau'].astype(bool).sum())}/{len(sub)} timeframes."
+                )
+            if int(sub["c3_pos_years"].astype(bool).sum()) < len(sub):
+                reasons.append(
+                    f"Multi-Year Instability & Baseline Gate (C3/C7): Positive portfolio years passed on {int(sub['c3_pos_years'].astype(bool).sum())}/{len(sub)} timeframes; 95th-percentile random-entry outperformance passed on {int(sub['c7_random_95'].astype(bool).sum())}/{len(sub)} timeframes."
+                )
+            next_action = "Holdout (2024–2025) remains locked. Inspect chart trades & diagnostics, then click Delete Strategy to remove it."
+
+        verdicts[s_id] = {
+            "id": s_id,
+            "name": s_name,
+            "status": "PASS" if passed else "FAIL",
+            "headline": (
+                f"PASSED STAGE 3 — {len(surv_tfs)} / {len(sub)} timeframes survived ({', '.join(surv_tfs)})"
+                if passed
+                else f"FAILED STAGE 3 — 0 / {len(sub)} timeframes passed criteria C1–C7"
+            ),
+            "timeframes_tested": int(len(sub)),
+            "timeframes_passed": int(len(surv_tfs)),
+            "surviving_timeframes": surv_tfs,
+            "best_timeframe": best_tf,
+            "best_metrics": {
+                "median_pf": float(best["median_pf"]),
+                "stress_median_pf": float(best["stress_median_pf"]),
+                "pct_assets_pf_gt_1": float(best["pct_assets_pf_gt_1"]),
+                "min_trades": int(best["min_trades"]),
+                "pct_positive_years": float(best["pct_positive_years"]),
+                "portfolio_ex_top5_usd": float(best["portfolio_ex_top5_usd"]),
+                "adj_best_median_pf": float(best["adj_best_median_pf"]),
+                "random_baseline_pctile": float(best["random_baseline_pctile"]),
+            },
+            "criteria": criteria_out,
+            "reasons": reasons,
+            "next_action": next_action,
+        }
+    return verdicts
+
+
 def make_charts(
     df_results: pd.DataFrame,
     df_funnel: pd.DataFrame,
@@ -558,6 +692,7 @@ def main() -> int:
             "rows": [],
         }
         (OUT_DIR / "stage3_monte_carlo.json").write_text(json.dumps(mc_report, indent=2), encoding="utf-8")
+        (OUT_DIR / "strategy_verdicts.json").write_text(json.dumps({}, indent=2), encoding="utf-8")
         if CHARTS_DIR.exists():
             for png in CHARTS_DIR.glob("*.png"):
                 png.unlink()
@@ -808,6 +943,8 @@ def main() -> int:
     # ==========================================================
     # STAGE 4 & 5: HOLDOUT (ONCE) + LIVE SIMULATION (SURVIVORS ONLY)
     # ==========================================================
+    hold_rows_out: list[dict] = []
+    live_comp_rows_out: list[dict] = []
     survivor_sims_for_charts: list[dict] = []
     if len(survivors) == 0:
         log_ledger("STAGE_4", "SKIPPED_NO_SURVIVORS", {"message": "Holdout 2024-2025 untouched; 0 strategy-timeframes passed Stage 3."})
@@ -1000,7 +1137,11 @@ def main() -> int:
 
         pd.DataFrame(hold_rows).to_csv(OUT_DIR / "holdout_results.csv", index=False)
         pd.DataFrame(live_comp_rows).to_csv(OUT_DIR / "live_sim_comparison.csv", index=False)
+        hold_rows_out = hold_rows
+        live_comp_rows_out = live_comp_rows
 
+    verdicts = build_strategy_verdicts(df_funnel, cfg, mc_report, hold_rows_out, live_comp_rows_out)
+    (OUT_DIR / "strategy_verdicts.json").write_text(json.dumps(verdicts, indent=2), encoding="utf-8")
     make_charts(df_results, df_funnel, survivor_sims_for_charts)
     print(f"\nPipeline complete in {time.time()-t0:.1f}s.")
     return 0

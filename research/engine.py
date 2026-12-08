@@ -90,7 +90,92 @@ class _PineRMA:
 
 
 
+class CommodityCorrPart2Streamer:
+    """Exact Pine Script v5 'Commodity Correlation Part 2 (Inverse S/R + 2x ATR, 1:3)'."""
+
+    def __init__(self) -> None:
+        self.sr_lookback = 30
+        self.min_touches = 2
+        self.touch_tol_pct = 0.30
+        self.atr_period = 14
+        self.atr_mult_sl = 2.0
+        self.rr_ratio = 3.0
+        self.reset()
+
+    def reset(self) -> None:
+        self.bar_idx = -1
+        self.prev_close: float | None = None
+        self.rma_tr = _PineRMA(self.atr_period)
+        self.prior_highs: deque[float] = deque(maxlen=self.sr_lookback)
+        self.prior_lows: deque[float] = deque(maxlen=self.sr_lookback)
+
+    def on_bar(
+        self,
+        open_px: float,
+        high_px: float,
+        low_px: float,
+        close_px: float,
+        volume: float,
+        position_side: int,
+    ) -> BarSignal:
+        self.bar_idx += 1
+
+        if self.prev_close is None:
+            tr = high_px - low_px
+        else:
+            tr = max(
+                high_px - low_px,
+                abs(high_px - self.prev_close),
+                abs(low_px - self.prev_close),
+            )
+        atr_val = self.rma_tr.update(tr)
+
+        sig = BarSignal(exit_active_on_entry_bar=True)
+
+        if (
+            self.prev_close is not None
+            and len(self.prior_highs) == self.sr_lookback
+            and not math.isnan(atr_val)
+            and atr_val > 0.0
+        ):
+            res = max(self.prior_highs)
+            sup = min(self.prior_lows)
+            height = res - sup
+            if height > 0.0:
+                if close_px < sup and self.prev_close >= sup and close_px < open_px:
+                    res_tol = res * (self.touch_tol_pct / 100.0)
+                    sup_tol = sup * (self.touch_tol_pct / 100.0)
+                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
+                    if res_touches >= self.min_touches:
+                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
+                        if sup_touches >= self.min_touches and position_side == 0:
+                            sl_dist = atr_val * self.atr_mult_sl
+                            tp_dist = sl_dist * self.rr_ratio
+                            sig.entry_side = "Long"
+                            sig.sl_price = close_px - sl_dist
+                            sig.tp_price = close_px + tp_dist
+                elif close_px > res and self.prev_close <= res and close_px > open_px:
+                    res_tol = res * (self.touch_tol_pct / 100.0)
+                    sup_tol = sup * (self.touch_tol_pct / 100.0)
+                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
+                    if res_touches >= self.min_touches:
+                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
+                        if sup_touches >= self.min_touches and position_side == 0:
+                            sl_dist = atr_val * self.atr_mult_sl
+                            tp_dist = sl_dist * self.rr_ratio
+                            sig.entry_side = "Short"
+                            sig.sl_price = close_px + sl_dist
+                            sig.tp_price = close_px - tp_dist
+
+        self.prior_highs.append(high_px)
+        self.prior_lows.append(low_px)
+        self.prev_close = close_px
+        return sig
+
+
 def make_strategy(strategy_id: str) -> StrategyStreamer:
+    if strategy_id == "commodity_corr_p2":
+        return CommodityCorrPart2Streamer()
     raise ValueError(repr(strategy_id))
 
 

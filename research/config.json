@@ -1,6 +1,21 @@
 {
   "pipeline_version": "1.0.0",
-  "strategies": [],
+  "strategies": [
+    {
+      "id": "commodity_corr_p2",
+      "name": "Commodity Correlation Part 2 (Inverse S/R + 2x ATR, 1:3)",
+      "params": {
+        "sr_lookback": 30,
+        "min_touches": 2,
+        "touch_tol_pct": 0.3,
+        "corr_len": 20,
+        "atr_period": 14,
+        "atr_mult_sl": 2.0,
+        "rr_ratio": 3.0,
+        "risk_per_trade": 3.0
+      }
+    }
+  ],
   "asset_selection_rule": {
     "description": "Top 10 Binance USDT-M perpetual contracts by trailing 12-month average daily USD quote volume (2025-12-07..2026-12-07 closed daily bars) among contracts onboarded on or before 2023-12-07 (>= 3 years history).",
     "cutoff_onboard_date": "2023-12-07",

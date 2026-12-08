@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from collections import OrderedDict
 import json
 import math
@@ -22,7 +23,7 @@ WEB_OUT_DIR = ROOT_DIR / "web" / "out"
 
 sys.path.insert(0, str(ROOT_DIR))
 from research.engine import run_backtest_df  # noqa: E402
-from research.guard import get_config, load_guarded_market_data  # noqa: E402
+from research.guard import get_config, load_guarded_market_data, log_ledger  # noqa: E402
 
 app = FastAPI(title="Quant Research Terminal API", version="2.0.0")
 app.add_middleware(
@@ -72,6 +73,7 @@ def get_overview():
     funnel_rows = _read_csv_records(ROOT_DIR / "outputs" / "funnel_summary.csv")
     survivors = _read_csv_records(ROOT_DIR / "outputs" / "survivors.csv")
     stage3_monte_carlo = _read_json(ROOT_DIR / "outputs" / "stage3_monte_carlo.json")
+    verdicts = _read_json(ROOT_DIR / "outputs" / "strategy_verdicts.json") or {}
     results = _read_csv_records(ROOT_DIR / "outputs" / "results.csv")
     for r in results:
         if isinstance(r.get("per_year_pnl"), str):
@@ -95,10 +97,148 @@ def get_overview():
             "funnel_rows": funnel_rows,
             "survivors": survivors,
             "stage3_monte_carlo": stage3_monte_carlo,
+            "verdicts": verdicts,
             "results": results,
             "ledger": ledger,
         }
     )
+
+
+def _remove_strategy_from_engine(strategy_id: str) -> None:
+    """Safely prune strategy streamer class and factory branch from research/engine.py."""
+    engine_path = ROOT_DIR / "research" / "engine.py"
+    if not engine_path.exists():
+        return
+    src = engine_path.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    lines = src.splitlines(keepends=True)
+
+    target_cls_name: str | None = None
+    remove_ranges: list[tuple[int, int]] = []
+
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "make_strategy":
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.If)
+                    and isinstance(stmt.test, ast.Compare)
+                    and isinstance(stmt.test.left, ast.Name)
+                    and stmt.test.left.id == "strategy_id"
+                    and len(stmt.test.comparators) == 1
+                    and isinstance(stmt.test.comparators[0], ast.Constant)
+                    and stmt.test.comparators[0].value == strategy_id
+                ):
+                    remove_ranges.append((stmt.lineno, stmt.end_lineno or stmt.lineno))
+                    for inner in stmt.body:
+                        if isinstance(inner, ast.Return) and isinstance(inner.value, ast.Call) and isinstance(inner.value.func, ast.Name):
+                            target_cls_name = inner.value.func.id
+
+    if target_cls_name:
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == target_cls_name:
+                remove_ranges.append((node.lineno, node.end_lineno or node.lineno))
+
+    if not remove_ranges:
+        return
+
+    remove_line_nums: set[int] = set()
+    for start_ln, end_ln in remove_ranges:
+        for ln in range(start_ln, end_ln + 1):
+            remove_line_nums.add(ln)
+
+    new_src = "".join(line for idx, line in enumerate(lines, 1) if idx not in remove_line_nums)
+    ast.parse(new_src)  # Syntax safety guard before writing
+    engine_path.write_text(new_src, encoding="utf-8")
+
+
+@app.delete("/api/strategies/{strategy_id}")
+def delete_strategy(strategy_id: str):
+    """Remove a strategy cleanly from config, engine, cache, and outputs."""
+    cfg_path = ROOT_DIR / "research" / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    orig_strats = cfg.get("strategies", [])
+    if not any(s.get("id") == strategy_id for s in orig_strats):
+        raise HTTPException(status_code=404, detail=f"Strategy not found: {strategy_id}")
+
+    cfg["strategies"] = [s for s in orig_strats if s.get("id") != strategy_id]
+    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+    # Clear memory & stage12 cache
+    for k in [k for k in list(_CHART_CACHE.keys()) if k[0] == strategy_id]:
+        _CHART_CACHE.pop(k, None)
+    cache_dir = ROOT_DIR / "outputs" / "stage12_cache"
+    if cache_dir.exists():
+        for pkl in cache_dir.glob(f"{strategy_id}_*.pkl"):
+            pkl.unlink()
+
+    _remove_strategy_from_engine(strategy_id)
+
+    out_dir = ROOT_DIR / "outputs"
+    for csv_name in ["results.csv", "funnel_summary.csv", "survivors.csv", "holdout_results.csv", "live_sim_comparison.csv", "stage3_monte_carlo.csv"]:
+        p = out_dir / csv_name
+        if p.exists() and p.stat().st_size > 4:
+            try:
+                df = pd.read_csv(p)
+                if "strategy" in df.columns:
+                    df = df[df["strategy"] != strategy_id]
+                df.to_csv(p, index=False) if not df.empty else p.write_text("", encoding="utf-8")
+            except pd.errors.EmptyDataError:
+                p.write_text("", encoding="utf-8")
+
+    verdicts_path = out_dir / "strategy_verdicts.json"
+    verdicts = _read_json(verdicts_path) or {}
+    verdicts.pop(strategy_id, None)
+    verdicts_path.write_text(json.dumps(verdicts, indent=2), encoding="utf-8")
+
+    stage0_path = out_dir / "stage0_report.json"
+    stage0 = _read_json(stage0_path)
+    if isinstance(stage0, dict):
+        (stage0.get("stage_0a_lookahead") or {}).pop(strategy_id, None)
+        (stage0.get("stage_0b_0d_fill_and_live_parity") or {}).pop(strategy_id, None)
+        stage0_path.write_text(json.dumps(stage0, indent=2), encoding="utf-8")
+
+    funnel_path = out_dir / "funnel_summary.csv"
+    df_f = pd.read_csv(funnel_path) if funnel_path.exists() and funnel_path.stat().st_size > 4 else pd.DataFrame([])
+    n_rem = len(df_f)
+    old_fc = _read_json(out_dir / "funnel_counts.json") or {}
+    funnel_counts = {
+        "combinations_tested": n_rem,
+        "pass_c1_pf_and_breadth": int(df_f["c1_pf_breadth"].sum()) if n_rem else 0,
+        "pass_c2_min_trades": int(df_f["c2_min_trades"].sum()) if n_rem else 0,
+        "pass_c3_positive_years": int(df_f["c3_pos_years"].sum()) if n_rem else 0,
+        "pass_c4_ex_top5": int(df_f["c4_ex_top5"].sum()) if n_rem else 0,
+        "pass_c5_adj_plateau": int(df_f["c5_adj_plateau"].sum()) if n_rem else 0,
+        "pass_c6_stress_pf": int(df_f["c6_stress_pf"].sum()) if n_rem else 0,
+        "pass_c7_random_95": int(df_f["c7_random_95"].sum()) if n_rem else 0,
+        "number_passing_all_7": int(df_f["passed_all"].sum()) if n_rem else 0,
+        "null_trials_evaluated": 200 * n_rem if n_rem else 0,
+        "null_passes_c1_to_6": old_fc.get("null_passes_c1_to_6", 0) if n_rem else 0,
+        "null_passes_all_7": old_fc.get("null_passes_all_7", 0) if n_rem else 0,
+        "null_pass_rate": old_fc.get("null_pass_rate", 0.0) if n_rem else 0.0,
+        "expected_to_pass_by_chance": old_fc.get("expected_to_pass_by_chance", 0.0) if n_rem else 0.0,
+    }
+    (out_dir / "funnel_counts.json").write_text(json.dumps(funnel_counts, indent=2), encoding="utf-8")
+
+    mc_path = out_dir / "stage3_monte_carlo.json"
+    mc_old = _read_json(mc_path) or {}
+    mc_rows = [r for r in mc_old.get("rows", []) if r.get("strategy") != strategy_id]
+    mc_status = "COMPLETED" if mc_rows else ("CLEAN_SLATE" if len(cfg["strategies"]) == 0 else "NO_SURVIVORS")
+    mc_out = {
+        "n_shuffles": 1000,
+        "survivors_evaluated": funnel_counts["number_passing_all_7"],
+        "status": mc_status,
+        "guidance": "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown.",
+        "rows": mc_rows,
+    }
+    mc_path.write_text(json.dumps(mc_out, indent=2), encoding="utf-8")
+
+    charts_dir = out_dir / "charts"
+    if len(cfg["strategies"]) == 0 and charts_dir.exists():
+        for png in charts_dir.glob("*.png"):
+            png.unlink()
+
+    log_ledger("DASHBOARD", "STRATEGY_DELETED", {"strategy": strategy_id, "remaining": [s["id"] for s in cfg["strategies"]]})
+    return JSONResponse({"deleted": strategy_id, "remaining_strategies": cfg["strategies"]})
 
 
 @app.get("/api/data-audit")

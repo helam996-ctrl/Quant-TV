@@ -1,6 +1,23 @@
 {
-  "stage_0a_lookahead": {},
-  "stage_0b_0d_fill_and_live_parity": {},
+  "stage_0a_lookahead": {
+    "commodity_corr_p2": {
+      "bars_tested": 39,
+      "signal_bars_checked": 23,
+      "mismatches": 0,
+      "pivot_delay_ok": true,
+      "status": "PASS"
+    }
+  },
+  "stage_0b_0d_fill_and_live_parity": {
+    "commodity_corr_p2": {
+      "trades_verified": 115,
+      "same_bar_fills": 0,
+      "fill_price_mismatches": 0,
+      "live_sim_trade_diffs": 0,
+      "parity_pct": 100.0,
+      "status": "PASS"
+    }
+  },
   "stage_0c_tv_reconciliation": "SKIPPED_BY_USER_INSTRUCTION (no /reconcile CSVs)",
   "holdout_guard_test": {
     "unauthorized_read_blocked": true,

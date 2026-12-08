@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   SkipForward,
   StepForward,
+  Trash2,
   TrendingUp,
 } from "lucide-react";
 import TradingChart, { Candle, LiveOpenPosition, TradeItem } from "@/components/TradingChart";
@@ -63,6 +64,30 @@ interface OverviewPayload {
     guidance: string;
     rows: Record<string, unknown>[];
   } | null;
+  verdicts?: Record<
+    string,
+    {
+      id: string;
+      name: string;
+      status: "PASS" | "FAIL";
+      headline: string;
+      timeframes_tested: number;
+      timeframes_passed: number;
+      surviving_timeframes: string[];
+      best_timeframe: string;
+      best_metrics: Record<string, number>;
+      criteria: {
+        code: string;
+        label: string;
+        passed_tfs: number;
+        total_tfs: number;
+        best_value: string;
+        passed_best: boolean;
+      }[];
+      reasons: string[];
+      next_action: string;
+    }
+  >;
   results: Record<string, unknown>[];
   ledger: Record<string, unknown>[];
 }
@@ -189,6 +214,8 @@ export default function TradingViewQuantPage() {
   const [testerExpanded, setTesterExpanded] = useState<boolean>(false);
   const [loadingChart, setLoadingChart] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingStrat, setDeletingStrat] = useState<boolean>(false);
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -559,6 +586,35 @@ export default function TradingViewQuantPage() {
 
   const stage2FunnelCount = (overview?.funnel_counts as Record<string, number> | undefined)?.stage2_gate_pass ?? 0;
   const stage3SurvivorCount = overview?.survivors?.length ?? 0;
+  const activeVerdict = strategy ? overview?.verdicts?.[strategy] ?? null : null;
+
+  const handleDeleteStrategy = useCallback(
+    async (stratId: string) => {
+      if (!stratId || deletingStrat) return;
+      setDeletingStrat(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(`/api/strategies/${encodeURIComponent(stratId)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(`Delete HTTP ${res.status}`);
+        const ovRes = await fetch("/api/overview");
+        if (!ovRes.ok) throw new Error(`Overview HTTP ${ovRes.status}`);
+        const nextOv: OverviewPayload = await ovRes.json();
+        setOverview(nextOv);
+        const rem = nextOv.config?.strategies ?? [];
+        setStrategy(rem[0]?.id ?? "");
+        setSelectedTradeId(null);
+        setCenterTime(null);
+        setLiveSimActive(false);
+        setLivePlaying(false);
+        setConfirmDeleteId(null);
+      } catch (e) {
+        setErrorMsg(String(e));
+      } finally {
+        setDeletingStrat(false);
+      }
+    },
+    [deletingStrat]
+  );
 
   return (
     <div className="tv-shell">
@@ -611,7 +667,10 @@ export default function TradingViewQuantPage() {
             aria-label="Strategy"
             className="tv-select"
             value={strategy}
-            onChange={(e) => handleSelectMarket({ strategy: e.target.value })}
+            onChange={(e) => {
+              setConfirmDeleteId(null);
+              handleSelectMarket({ strategy: e.target.value });
+            }}
           >
             {strategies.length === 0 ? (
               <option value="">Clean Slate — 0 Passing Strategies</option>
@@ -623,6 +682,43 @@ export default function TradingViewQuantPage() {
               ))
             )}
           </select>
+
+          {strategy && (
+            confirmDeleteId === strategy ? (
+              <div className="tv-group" style={{ gap: 3 }}>
+                <button
+                  className="tv-btn stress-on"
+                  disabled={deletingStrat}
+                  onClick={() => handleDeleteStrategy(strategy)}
+                  title="Permanently delete this strategy from pipeline, engine, and dashboard"
+                >
+                  <Trash2 size={12} /> {deletingStrat ? "Deleting..." : "Confirm Delete"}
+                </button>
+                <button
+                  className="tv-btn"
+                  disabled={deletingStrat}
+                  onClick={() => setConfirmDeleteId(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                className="tv-btn"
+                style={{ borderColor: "rgba(242,54,69,0.45)", color: "#ff7a85" }}
+                onClick={() => setConfirmDeleteId(strategy)}
+                title="Delete this strategy from dashboard & research suite"
+              >
+                <Trash2 size={12} /> Delete Strategy
+              </button>
+            )
+          )}
+
+          {activeVerdict && (
+            <span className={`tv-pill ${activeVerdict.status === "PASS" ? "green" : "red"}`}>
+              {activeVerdict.status === "PASS" ? "STAGE 3: PASS" : "STAGE 3: FAIL"}
+            </span>
+          )}
 
           {/* Overlay toggles */}
           <button
@@ -1121,6 +1217,116 @@ export default function TradingViewQuantPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Pass / Fail Strategy Verdict & Full Reason Summary */}
+                  {activeVerdict && (
+                    <div
+                      style={{
+                        background: "#121722",
+                        border: `1px solid ${
+                          activeVerdict.status === "PASS"
+                            ? "rgba(8, 153, 129, 0.45)"
+                            : "rgba(242, 54, 69, 0.45)"
+                        }`,
+                        borderRadius: 6,
+                        padding: "10px 12px",
+                        marginBottom: 12,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          flexWrap: "wrap",
+                          marginBottom: 8,
+                        }}
+                      >
+                        <div className="tv-group" style={{ gap: 8 }}>
+                          <span className={`tv-pill ${activeVerdict.status === "PASS" ? "green" : "red"}`}>
+                            {activeVerdict.status === "PASS" ? "PASSED" : "FAILED"}
+                          </span>
+                          <strong style={{ fontSize: 12.5 }}>{activeVerdict.headline}</strong>
+                          <span className="muted mono" style={{ fontSize: 11 }}>
+                            Best TF: {activeVerdict.best_timeframe} (PF{" "}
+                            {fmtNum(activeVerdict.best_metrics?.median_pf, 3)})
+                          </span>
+                        </div>
+
+                        {confirmDeleteId === activeVerdict.id ? (
+                          <div className="tv-group" style={{ gap: 4 }}>
+                            <button
+                              className="tv-btn stress-on"
+                              disabled={deletingStrat}
+                              onClick={() => handleDeleteStrategy(activeVerdict.id)}
+                            >
+                              <Trash2 size={12} /> {deletingStrat ? "Deleting..." : "Confirm Delete"}
+                            </button>
+                            <button
+                              className="tv-btn"
+                              disabled={deletingStrat}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            className="tv-btn stress-on"
+                            onClick={() => setConfirmDeleteId(activeVerdict.id)}
+                          >
+                            <Trash2 size={12} /> Delete Strategy
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                          gap: 6,
+                          marginBottom: 8,
+                        }}
+                      >
+                        {activeVerdict.criteria.map((c) => (
+                          <div
+                            key={c.code}
+                            style={{
+                              background: "#161b26",
+                              border: "1px solid #2a2e39",
+                              borderRadius: 4,
+                              padding: "5px 8px",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 6,
+                              fontSize: 11,
+                            }}
+                          >
+                            <span>
+                              <b>{c.code}</b>{" "}
+                              <span className="muted">{c.label}</span>
+                            </span>
+                            <span className={`mono ${c.passed_best ? "pos" : "neg"}`} style={{ fontWeight: 700 }}>
+                              {c.best_value} ({c.passed_best ? "PASS" : "FAIL"})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <ul style={{ margin: "0 0 6px 16px", padding: 0, fontSize: 11.5, color: "#d1d4dc" }}>
+                        {activeVerdict.reasons.map((rsn, idx) => (
+                          <li key={idx} style={{ marginBottom: 3 }}>
+                            {rsn}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        <b>Status &amp; Next Step:</b> {activeVerdict.next_action}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Equity Chart */}
                   <div

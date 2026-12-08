@@ -1,7 +1,7 @@
 {
   "n_shuffles": 1000,
   "survivors_evaluated": 0,
-  "status": "CLEAN_SLATE",
+  "status": "NO_SURVIVORS",
   "guidance": "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown.",
   "rows": []
 }

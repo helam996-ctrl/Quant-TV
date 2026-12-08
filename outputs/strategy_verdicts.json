@@ -1,0 +1,87 @@
+{
+  "commodity_corr_p2": {
+    "id": "commodity_corr_p2",
+    "name": "Commodity Correlation Part 2 (Inverse S/R + 2x ATR, 1:3)",
+    "status": "FAIL",
+    "headline": "FAILED STAGE 3 \u2014 0 / 8 timeframes passed criteria C1\u2013C7",
+    "timeframes_tested": 8,
+    "timeframes_passed": 0,
+    "surviving_timeframes": [],
+    "best_timeframe": "45m",
+    "best_metrics": {
+      "median_pf": 0.94,
+      "stress_median_pf": 0.868,
+      "pct_assets_pf_gt_1": 0.3,
+      "min_trades": 46,
+      "pct_positive_years": 0.4,
+      "portfolio_ex_top5_usd": -99868.51,
+      "adj_best_median_pf": 0.8822,
+      "random_baseline_pctile": 97.5
+    },
+    "criteria": [
+      {
+        "code": "C1",
+        "label": "Median PF >= 1.1 & >= 70% Assets PF > 1",
+        "passed_tfs": 0,
+        "total_tfs": 8,
+        "best_value": "PF 0.940 (30% assets)",
+        "passed_best": false
+      },
+      {
+        "code": "C2",
+        "label": "Min Trades / Asset >= 100",
+        "passed_tfs": 3,
+        "total_tfs": 8,
+        "best_value": "46 trades",
+        "passed_best": false
+      },
+      {
+        "code": "C3",
+        "label": "Positive Portfolio Years >= 60%",
+        "passed_tfs": 1,
+        "total_tfs": 8,
+        "best_value": "40% yrs",
+        "passed_best": false
+      },
+      {
+        "code": "C4",
+        "label": "Profitable Ex-Top-5 Winners (> $0)",
+        "passed_tfs": 0,
+        "total_tfs": 8,
+        "best_value": "$-99,868.51",
+        "passed_best": false
+      },
+      {
+        "code": "C5",
+        "label": "Adjacent Timeframe Median PF > 1.05",
+        "passed_tfs": 0,
+        "total_tfs": 8,
+        "best_value": "Adj 0.882",
+        "passed_best": false
+      },
+      {
+        "code": "C6",
+        "label": "Stress-Cost (2x Slip + 0.09%) Median PF > 1.0",
+        "passed_tfs": 0,
+        "total_tfs": 8,
+        "best_value": "Stress 0.868",
+        "passed_best": false
+      },
+      {
+        "code": "C7",
+        "label": ">= 95.0th Percentile vs 200 Random Runs",
+        "passed_tfs": 2,
+        "total_tfs": 8,
+        "best_value": "97.5%ile",
+        "passed_best": true
+      }
+    ],
+    "reasons": [
+      "Negative Expectancy After Costs (C1/C6): Peak median PF was 0.9400 on 45m (below 1.1 gate) with at most 40% assets > 1.0 (need 70%). Under 2x Stress costs peak PF fell to 0.8680.",
+      "No Edge Outside Outliers (C4): Excluding the top-5 winning trades left every timeframe unprofitable across the 10-asset portfolio ($-124,133.59 to $-84,440.44).",
+      "Trade Count / Plateau Breakdown (C2/C5): 30m(97), 45m(46), 1h(31), 2h(8), 4h(2) fell below 100 trades/asset, while higher-frequency timeframes (1m(0.603), 5m(0.736), 15m(0.845), 30m(0.818)) degraded under commission and slippage drag. Adjacent PF passed on 0/8 timeframes.",
+      "Multi-Year Instability & Baseline Gate (C3/C7): Positive portfolio years passed on 1/8 timeframes; 95th-percentile random-entry outperformance passed on 2/8 timeframes."
+    ],
+    "next_action": "Holdout (2024\u20132025) remains locked. Inspect chart trades & diagnostics, then click Delete Strategy to remove it."
+  }
+}
