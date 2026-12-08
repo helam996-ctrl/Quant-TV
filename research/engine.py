@@ -599,6 +599,150 @@ class VODivergenceStreamer:
         return sig
 
 
+class VOMACDStreamer:
+    """Exact incremental Pine Script v5 'VO-MACD Strategy'."""
+
+    def __init__(self) -> None:
+        self.vo_fast_len = 5
+        self.vo_slow_len = 10
+        self.vo_mode = "Percentage"
+        self.macd_fast = 12
+        self.macd_slow = 26
+        self.macd_sig = 9
+        self.sync_bars = 2
+        self.swing_len = 10
+        self.sl_buffer_pct = 0.15
+        self.rr_ratio = 2.0
+        self.exit_on_opp = True
+        self.reset()
+
+    def reset(self) -> None:
+        self.bar_idx = -1
+        self.ema_vf = _PineEMA(self.vo_fast_len)
+        self.ema_vs = _PineEMA(self.vo_slow_len)
+        self.ema_mf = _PineEMA(self.macd_fast)
+        self.ema_ms = _PineEMA(self.macd_slow)
+        self.ema_macd_sig = _PineEMA(self.macd_sig)
+
+        self.prev_vo = math.nan
+        self.prev_macd = math.nan
+        self.prev_macd_sig = math.nan
+
+        self.last_vo_up = -1
+        self.last_vo_dn = -1
+        self.last_macd_up = -1
+        self.last_macd_dn = -1
+
+        self.low_win: deque[float] = deque(maxlen=self.swing_len)
+        self.high_win: deque[float] = deque(maxlen=self.swing_len)
+
+    def on_bar(
+        self,
+        open_px: float,
+        high_px: float,
+        low_px: float,
+        close_px: float,
+        volume: float,
+        position_side: int,
+    ) -> BarSignal:
+        self.bar_idx += 1
+        self.low_win.append(low_px)
+        self.high_win.append(high_px)
+
+        vf = self.ema_vf.update(volume)
+        vs = self.ema_vs.update(volume)
+        if math.isnan(vf) or math.isnan(vs):
+            vo = math.nan
+        elif self.vo_mode == "Percentage":
+            vo = ((vf - vs) / vs) * 100.0 if vs != 0.0 else 0.0
+        else:
+            vo = vf - vs
+
+        mf = self.ema_mf.update(close_px)
+        ms = self.ema_ms.update(close_px)
+        macd = (mf - ms) if (not math.isnan(mf) and not math.isnan(ms)) else math.nan
+        macd_sig = self.ema_macd_sig.update(macd)
+
+        vo_up = False
+        vo_dn = False
+        if not (math.isnan(vo) or math.isnan(self.prev_vo)):
+            vo_up = vo > 0.0 and self.prev_vo <= 0.0
+            vo_dn = vo < 0.0 and self.prev_vo >= 0.0
+
+        macd_up = False
+        macd_dn = False
+        if not (math.isnan(macd) or math.isnan(macd_sig) or math.isnan(self.prev_macd) or math.isnan(self.prev_macd_sig)):
+            macd_up = macd > macd_sig and self.prev_macd <= self.prev_macd_sig
+            macd_dn = macd < macd_sig and self.prev_macd >= self.prev_macd_sig
+
+        self.prev_vo = vo
+        self.prev_macd = macd
+        self.prev_macd_sig = macd_sig
+
+        if vo_up:
+            self.last_vo_up = self.bar_idx
+        if vo_dn:
+            self.last_vo_dn = self.bar_idx
+        if macd_up:
+            self.last_macd_up = self.bar_idx
+        if macd_dn:
+            self.last_macd_dn = self.bar_idx
+
+        bs_vo_up = (self.bar_idx - self.last_vo_up) if self.last_vo_up >= 0 else -1
+        bs_macd_up = (self.bar_idx - self.last_macd_up) if self.last_macd_up >= 0 else -1
+        bs_vo_dn = (self.bar_idx - self.last_vo_dn) if self.last_vo_dn >= 0 else -1
+        bs_macd_dn = (self.bar_idx - self.last_macd_dn) if self.last_macd_dn >= 0 else -1
+
+        buy_cond = (
+            (vo_up or macd_up)
+            and bs_vo_up >= 0
+            and bs_macd_up >= 0
+            and bs_vo_up <= self.sync_bars
+            and bs_macd_up <= self.sync_bars
+            and not math.isnan(vo)
+            and not math.isnan(macd)
+            and not math.isnan(macd_sig)
+            and vo > 0.0
+            and macd > macd_sig
+        )
+        sell_cond = (
+            (vo_dn or macd_dn)
+            and bs_vo_dn >= 0
+            and bs_macd_dn >= 0
+            and bs_vo_dn <= self.sync_bars
+            and bs_macd_dn <= self.sync_bars
+            and not math.isnan(vo)
+            and not math.isnan(macd)
+            and not math.isnan(macd_sig)
+            and vo < 0.0
+            and macd < macd_sig
+        )
+
+        sig = BarSignal(
+            opp_close_long=(self.exit_on_opp and sell_cond),
+            opp_close_short=(self.exit_on_opp and buy_cond),
+            exit_active_on_entry_bar=True,
+        )
+
+        if position_side == 0 and len(self.low_win) == self.swing_len:
+            if buy_cond:
+                sl_px = min(self.low_win) * (1.0 - self.sl_buffer_pct / 100.0)
+                risk_dist = close_px - sl_px
+                if risk_dist > 0.0:
+                    sig.entry_side = "Long"
+                    sig.sl_price = sl_px
+                    sig.tp_price = close_px + risk_dist * self.rr_ratio
+            elif sell_cond:
+                sl_px = max(self.high_win) * (1.0 + self.sl_buffer_pct / 100.0)
+                risk_dist = sl_px - close_px
+                if risk_dist > 0.0:
+                    sig.entry_side = "Short"
+                    sig.sl_price = sl_px
+                    sig.tp_price = close_px - risk_dist * self.rr_ratio
+
+        return sig
+
+
 def make_strategy(strategy_id: str) -> StrategyStreamer:
     """Factory for supported frozen strategies."""
     if strategy_id == "force_index":
@@ -607,6 +751,8 @@ def make_strategy(strategy_id: str) -> StrategyStreamer:
         return PVOMACDStreamer()
     if strategy_id == "vo_div":
         return VODivergenceStreamer()
+    if strategy_id == "vo_macd":
+        return VOMACDStreamer()
     raise ValueError(f"Unknown strategy_id: {strategy_id}")
 
 

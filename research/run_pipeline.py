@@ -14,10 +14,15 @@ Runs strictly against frozen parameters in research/config.json:
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import gc
 import hashlib
+import inspect
 import json
 import math
+import os
 from pathlib import Path
+import pickle
 import sys
 import time
 
@@ -45,6 +50,24 @@ from research.guard import (  # noqa: E402
 
 OUT_DIR = ROOT_DIR / "outputs"
 CHARTS_DIR = OUT_DIR / "charts"
+CACHE_DIR = OUT_DIR / "stage12_cache"
+
+
+def _combo_cache_key(strat_cfg: dict, tf: str, cfg: dict) -> str:
+    cls_src = inspect.getsource(type(make_strategy(strat_cfg["id"])))
+    payload = json.dumps(
+        {
+            "strategy": strat_cfg,
+            "timeframe": tf,
+            "assets": cfg["assets"],
+            "costs": cfg["costs_and_sizing"],
+            "splits": cfg["data_split"],
+            "random": cfg["random_baseline"],
+            "src_sha256": hashlib.sha256(cls_src.encode("utf-8")).hexdigest(),
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _load_funding(symbol: str) -> tuple[np.ndarray, np.ndarray]:
@@ -128,12 +151,7 @@ def run_random_baselines_for_combo(
         else:
             gaps = np.zeros(k_trades, dtype=np.int64)
 
-        entry_bars = np.empty(k_trades, dtype=np.int64)
-        cur = warmup_start
-        for j in range(k_trades):
-            cur += int(gaps[j])
-            entry_bars[j] = cur
-            cur += int(perm_d[j])
+        entry_bars = warmup_start + np.cumsum(gaps + perm_d) - perm_d
         exit_bars = np.minimum(n_bars - 1, entry_bars + perm_d)
 
         raw_ent = opens[entry_bars]
@@ -282,6 +300,63 @@ def evaluate_group_criteria(
     }
 
 
+def run_trade_shuffle_monte_carlo(
+    trade_returns: np.ndarray,
+    initial_capital: float = 10_000.0,
+    n_shuffles: int = 1000,
+    seed: int = 42,
+) -> dict:
+    """Shuffle closed-trade after-cost return sequence 1,000 times.
+
+    Records the 5th percentile final return (%) and 95th percentile max
+    drawdown (%) across all shuffles. The 95th percentile drawdown is the
+    conservative live-trading capital drawdown budget.
+    """
+    n_tr = len(trade_returns)
+    if n_tr == 0:
+        return {
+            "trades": 0,
+            "n_shuffles": n_shuffles,
+            "backtest_return_pct": 0.0,
+            "backtest_max_dd_pct": 0.0,
+            "mc_p5_return_pct": 0.0,
+            "mc_median_return_pct": 0.0,
+            "mc_p95_drawdown_pct": 0.0,
+            "mc_median_drawdown_pct": 0.0,
+        }
+
+    # Historical sequence baseline metrics (exact compounding with same costs)
+    eq_hist = initial_capital * np.cumprod(np.maximum(0.0, 1.0 + trade_returns))
+    curve_hist = np.concatenate(([initial_capital], eq_hist))
+    peaks_hist = np.maximum.accumulate(curve_hist)
+    dd_hist_pct = float(np.max((peaks_hist - curve_hist) / np.maximum(EPS, peaks_hist)) * 100.0)
+    ret_hist_pct = float(((eq_hist[-1] - initial_capital) / initial_capital) * 100.0)
+
+    rng = np.random.default_rng(seed)
+    ret_out = np.empty(n_shuffles, dtype=np.float64)
+    dd_out = np.empty(n_shuffles, dtype=np.float64)
+    work = trade_returns.copy()
+
+    for s_i in range(n_shuffles):
+        rng.shuffle(work)
+        eq = initial_capital * np.cumprod(np.maximum(0.0, 1.0 + work))
+        curve = np.concatenate(([initial_capital], eq))
+        peaks = np.maximum.accumulate(curve)
+        dd_out[s_i] = float(np.max((peaks - curve) / np.maximum(EPS, peaks)) * 100.0)
+        ret_out[s_i] = float(((eq[-1] - initial_capital) / initial_capital) * 100.0)
+
+    return {
+        "trades": int(n_tr),
+        "n_shuffles": int(n_shuffles),
+        "backtest_return_pct": round(ret_hist_pct, 2),
+        "backtest_max_dd_pct": round(dd_hist_pct, 2),
+        "mc_p5_return_pct": round(float(np.percentile(ret_out, 5)), 2),
+        "mc_median_return_pct": round(float(np.median(ret_out)), 2),
+        "mc_p95_drawdown_pct": round(float(np.percentile(dd_out, 95)), 2),
+        "mc_median_drawdown_pct": round(float(np.median(dd_out)), 2),
+    }
+
+
 def make_charts(
     df_results: pd.DataFrame,
     df_funnel: pd.DataFrame,
@@ -292,7 +367,7 @@ def make_charts(
 
     # 1. Selection Median PF Heatmap across Strategies x Timeframes
     pivot = df_results.groupby(["strategy", "timeframe"])["profit_factor"].median().unstack()
-    tfs = ["5m", "15m", "30m", "45m", "1h", "2h", "4h"]
+    tfs = ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h"]
     pivot = pivot[[t for t in tfs if t in pivot.columns]]
 
     fig, ax = plt.subplots(figsize=(10, 3.6))
@@ -355,6 +430,90 @@ def make_charts(
             plt.close(fig)
 
 
+def _run_stage12_worker(args: tuple) -> tuple[str, str, int, dict, list[dict]]:
+    """Run one (strategy, timeframe, asset) Stage 1+2 job in a worker process."""
+    strat_id, tf, a_idx, asset_cfg, costs, n_sims, base_seed = args
+    sym = asset_cfg["symbol"]
+    tick = float(asset_cfg["tick_size"])
+    slip_bps = float(asset_cfg["slippage_bps"])
+    ft, fr = _load_funding(sym)
+
+    df_sel = load_guarded_market_data(sym, tf, split="selection", allow_holdout=False, stage="STAGE_1_SELECTION")
+    df_sel = df_sel[["open_time", "close_time", "open", "high", "low", "close", "volume"]].copy()
+
+    m_norm, sim_norm = run_backtest_df(
+        strategy_id=strat_id,
+        symbol=sym,
+        timeframe=tf,
+        df=df_sel,
+        tick_size=tick,
+        slippage_bps=slip_bps,
+        taker_fee_rate=float(costs["taker_fee_per_side"]),
+        initial_capital=float(costs["initial_capital"]),
+        slippage_mult=1.0,
+        funding_times_ms=ft,
+        funding_rates=fr,
+    )
+    trades_norm = list(sim_norm.trades)
+    sim_norm.equity_close.clear()
+    sim_norm.equity_high.clear()
+    sim_norm.equity_low.clear()
+    sim_norm.bar_times_ms.clear()
+    del sim_norm
+    gc.collect()
+
+    m_stress, sim_stress = run_backtest_df(
+        strategy_id=strat_id,
+        symbol=sym,
+        timeframe=tf,
+        df=df_sel,
+        tick_size=tick,
+        slippage_bps=slip_bps,
+        taker_fee_rate=float(costs["stress_taker_fee_per_side"]),
+        initial_capital=float(costs["initial_capital"]),
+        slippage_mult=float(costs["stress_slippage_multiplier"]),
+        funding_times_ms=ft,
+        funding_rates=fr,
+    )
+
+    seed_digest = hashlib.sha256(f"{base_seed}:{strat_id}:{sym}:{tf}".encode("utf-8")).digest()
+    combo_seed = int.from_bytes(seed_digest[:8], "little")
+    sim_stress.equity_close.clear()
+    sim_stress.equity_high.clear()
+    sim_stress.equity_low.clear()
+    sim_stress.bar_times_ms.clear()
+    del sim_stress
+    gc.collect()
+    rb = run_random_baselines_for_combo(
+        df=df_sel,
+        trades=trades_norm,
+        tick_size=tick,
+        slippage_bps=slip_bps,
+        fee_normal=float(costs["taker_fee_per_side"]),
+        fee_stress=float(costs["stress_taker_fee_per_side"]),
+        stress_slip_mult=float(costs["stress_slippage_multiplier"]),
+        ft=ft,
+        fr=fr,
+        n_sims=n_sims,
+        seed=combo_seed,
+        initial_capital=float(costs["initial_capital"]),
+    )
+    sims_list = rb["sims"]
+    sim_pfs = np.array([s["pf"] for s in sims_list], dtype=np.float64)
+    sim_rets = np.array([s["net_return_pct"] for s in sims_list], dtype=np.float64)
+    pf_pctile = float((sim_pfs <= m_norm["profit_factor"]).mean() * 100.0)
+    ret_pctile = float((sim_rets <= m_norm["net_return_pct"]).mean() * 100.0)
+
+    m_norm["stress_profit_factor"] = m_stress["profit_factor"]
+    m_norm["stress_net_return_pct"] = m_stress["net_return_pct"]
+    m_norm["random_median_pf"] = round(float(np.median(sim_pfs)), 4)
+    m_norm["random_p95_pf"] = round(float(np.percentile(sim_pfs, 95)), 4)
+    m_norm["real_pf_percentile"] = round(pf_pctile, 2)
+    m_norm["real_ret_percentile"] = round(ret_pctile, 2)
+    m_norm["data_start_utc"] = df_sel["open_time"].iloc[0].isoformat()
+    return strat_id, tf, a_idx, m_norm, sims_list
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     cfg = get_config()
@@ -372,88 +531,76 @@ def main() -> int:
     # random_store[(strategy, timeframe)][asset_idx][sim_idx] -> sim dict
     random_store: dict[tuple[str, str], list[list[dict]]] = {}
 
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    strat_cfg_by_id = {st["id"]: st for st in cfg["strategies"]}
+    grouped_rows: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    grouped_sims: dict[tuple[str, str], list[tuple[int, list[dict]]]] = {}
+
+    tasks = []
     for strat_cfg in cfg["strategies"]:
-        strat_id = strat_cfg["id"]
+        s_id = strat_cfg["id"]
         for tf in timeframes:
-            random_store[(strat_id, tf)] = []
-            for a_idx, asset_cfg in enumerate(assets):
-                sym = asset_cfg["symbol"]
-                tick = float(asset_cfg["tick_size"])
-                slip_bps = float(asset_cfg["slippage_bps"])
-                ft, fr = _load_funding(sym)
+            cache_path = CACHE_DIR / f"{s_id}_{tf}.pkl"
+            key_hash = _combo_cache_key(strat_cfg, tf, cfg)
+            loaded = False
+            if cache_path.exists():
+                try:
+                    with cache_path.open("rb") as fh:
+                        c_hash, rows_sorted, sims_sorted = pickle.load(fh)
+                    if c_hash == key_hash and len(rows_sorted) == len(assets):
+                        grouped_rows[(s_id, tf)] = [(i, r) for i, r in enumerate(rows_sorted)]
+                        grouped_sims[(s_id, tf)] = [(i, s) for i, s in enumerate(sims_sorted)]
+                        random_store[(s_id, tf)] = sims_sorted
+                        print(
+                            f"[STAGE 1+2 CACHED] {s_id:12s} {tf:3s} | med_PF={np.median([r['profit_factor'] for r in rows_sorted]):.3f} | "
+                            f"med_stress_PF={np.median([r['stress_profit_factor'] for r in rows_sorted]):.3f} | "
+                            f"med_rand_pctile={np.median([r['real_pf_percentile'] for r in rows_sorted]):.1f}%",
+                            flush=True,
+                        )
+                        loaded = True
+                except Exception:
+                    loaded = False
+            if not loaded:
+                for a_idx, asset_cfg in enumerate(assets):
+                    tasks.append((s_id, tf, a_idx, asset_cfg, costs, n_sims, base_seed))
 
-                df_sel = load_guarded_market_data(sym, tf, split="selection", allow_holdout=False, stage="STAGE_1_SELECTION")
+    tasks_htf = [t for t in tasks if t[1] != "1m"]
+    tasks_1m = [t for t in tasks if t[1] == "1m"]
 
-                # Normal cost run
-                m_norm, sim_norm = run_backtest_df(
-                    strategy_id=strat_id,
-                    symbol=sym,
-                    timeframe=tf,
-                    df=df_sel,
-                    tick_size=tick,
-                    slippage_bps=slip_bps,
-                    taker_fee_rate=float(costs["taker_fee_per_side"]),
-                    initial_capital=float(costs["initial_capital"]),
-                    slippage_mult=1.0,
-                    funding_times_ms=ft,
-                    funding_rates=fr,
-                )
+    def _consume_pool(task_batch: list[tuple], workers: int) -> None:
+        if not task_batch:
+            return
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_stage12_worker, t) for t in task_batch]
+            for fut in as_completed(futs):
+                strat_id, tf, a_idx, m_norm, sims_list = fut.result()
+                if tf == "1m":
+                    print(f"  [1m] {strat_id:12s} {m_norm['symbol']:12s} | trades={m_norm['trades']} pf={m_norm['profit_factor']:.3f}", flush=True)
+                grouped_rows.setdefault((strat_id, tf), []).append((a_idx, m_norm))
+                grouped_sims.setdefault((strat_id, tf), []).append((a_idx, sims_list))
+                if len(grouped_rows[(strat_id, tf)]) == len(assets):
+                    rows_sorted = [x[1] for x in sorted(grouped_rows[(strat_id, tf)], key=lambda p: p[0])]
+                    sims_sorted = [x[1] for x in sorted(grouped_sims[(strat_id, tf)], key=lambda p: p[0])]
+                    random_store[(strat_id, tf)] = sims_sorted
+                    key_hash = _combo_cache_key(strat_cfg_by_id[strat_id], tf, cfg)
+                    with (CACHE_DIR / f"{strat_id}_{tf}.pkl").open("wb") as fh:
+                        pickle.dump((key_hash, rows_sorted, sims_sorted), fh)
+                    print(
+                        f"[STAGE 1+2] {strat_id:12s} {tf:3s} | med_PF={np.median([r['profit_factor'] for r in rows_sorted]):.3f} | "
+                        f"med_stress_PF={np.median([r['stress_profit_factor'] for r in rows_sorted]):.3f} | "
+                        f"med_rand_pctile={np.median([r['real_pf_percentile'] for r in rows_sorted]):.1f}%",
+                        flush=True,
+                    )
 
-                # Stress cost run (0.09% fee/side, 2x slippage)
-                m_stress, _ = run_backtest_df(
-                    strategy_id=strat_id,
-                    symbol=sym,
-                    timeframe=tf,
-                    df=df_sel,
-                    tick_size=tick,
-                    slippage_bps=slip_bps,
-                    taker_fee_rate=float(costs["stress_taker_fee_per_side"]),
-                    initial_capital=float(costs["initial_capital"]),
-                    slippage_mult=float(costs["stress_slippage_multiplier"]),
-                    funding_times_ms=ft,
-                    funding_rates=fr,
-                )
+    _consume_pool(tasks_htf, min(6, max(1, os.cpu_count() or 4)))
+    for strat_cfg in cfg["strategies"]:
+        s_batch = [t for t in tasks_1m if t[0] == strat_cfg["id"]]
+        _consume_pool(s_batch, 2)
 
-                # Stage 2: 200 Random-entry baseline sims (deterministic across runs)
-                seed_digest = hashlib.sha256(f"{base_seed}:{strat_id}:{sym}:{tf}".encode("utf-8")).digest()
-                combo_seed = int.from_bytes(seed_digest[:8], "little")
-                rb = run_random_baselines_for_combo(
-                    df=df_sel,
-                    trades=sim_norm.trades,
-                    tick_size=tick,
-                    slippage_bps=slip_bps,
-                    fee_normal=float(costs["taker_fee_per_side"]),
-                    fee_stress=float(costs["stress_taker_fee_per_side"]),
-                    stress_slip_mult=float(costs["stress_slippage_multiplier"]),
-                    ft=ft,
-                    fr=fr,
-                    n_sims=n_sims,
-                    seed=combo_seed,
-                    initial_capital=float(costs["initial_capital"]),
-                )
-                sims_list = rb["sims"]
-                random_store[(strat_id, tf)].append(sims_list)
-
-                sim_pfs = np.array([s["pf"] for s in sims_list], dtype=np.float64)
-                sim_rets = np.array([s["net_return_pct"] for s in sims_list], dtype=np.float64)
-                pf_pctile = float((sim_pfs <= m_norm["profit_factor"]).mean() * 100.0)
-                ret_pctile = float((sim_rets <= m_norm["net_return_pct"]).mean() * 100.0)
-
-                m_norm["stress_profit_factor"] = m_stress["profit_factor"]
-                m_norm["stress_net_return_pct"] = m_stress["net_return_pct"]
-                m_norm["random_median_pf"] = round(float(np.median(sim_pfs)), 4)
-                m_norm["random_p95_pf"] = round(float(np.percentile(sim_pfs, 95)), 4)
-                m_norm["real_pf_percentile"] = round(pf_pctile, 2)
-                m_norm["real_ret_percentile"] = round(ret_pctile, 2)
-                m_norm["data_start_utc"] = df_sel["open_time"].iloc[0].isoformat()
-                all_rows.append(m_norm)
-
-            print(
-                f"[STAGE 1+2] {strat_id:12s} {tf:3s} | med_PF={np.median([r['profit_factor'] for r in all_rows[-10:]]):.3f} | "
-                f"med_stress_PF={np.median([r['stress_profit_factor'] for r in all_rows[-10:]]):.3f} | "
-                f"med_rand_pctile={np.median([r['real_pf_percentile'] for r in all_rows[-10:]]):.1f}%",
-                flush=True,
-            )
+    for strat_cfg in cfg["strategies"]:
+        for tf in timeframes:
+            rows_sorted = [x[1] for x in sorted(grouped_rows[(strat_cfg["id"], tf)], key=lambda p: p[0])]
+            all_rows.extend(rows_sorted)
 
     df_results = pd.DataFrame(all_rows)
     df_results_csv = df_results.copy()
@@ -561,6 +708,63 @@ def main() -> int:
     print("\n=== STAGE 3 FUNNEL SUMMARY ===")
     print(json.dumps(funnel_counts, indent=2))
     print(df_funnel[["strategy", "timeframe", "median_pf", "pct_assets_pf_gt_1", "min_trades", "pct_positive_years", "portfolio_ex_top5_usd", "adj_best_median_pf", "stress_median_pf", "random_baseline_pctile", "passed_all"]].to_string(index=False))
+
+    # ==========================================================
+    # POST-STAGE 3 MONTE CARLO (1,000 TRADE SHUFFLES PER SURVIVOR)
+    # ==========================================================
+    mc_rows: list[dict] = []
+    if len(survivors) == 0:
+        mc_report = {
+            "n_shuffles": 1000,
+            "survivors_evaluated": 0,
+            "status": "NO_SURVIVORS",
+            "guidance": "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown.",
+            "rows": [],
+        }
+        (OUT_DIR / "stage3_monte_carlo.json").write_text(json.dumps(mc_report, indent=2), encoding="utf-8")
+        pd.DataFrame([]).to_csv(OUT_DIR / "stage3_monte_carlo.csv", index=False)
+        log_ledger("STAGE_3_MONTE_CARLO", "SKIPPED_NO_SURVIVORS", mc_report)
+    else:
+        for _, s_row in survivors.iterrows():
+            strat_id = str(s_row["strategy"])
+            tf = str(s_row["timeframe"])
+            for a_idx, asset_cfg in enumerate(assets):
+                sym = asset_cfg["symbol"]
+                ft, fr = _load_funding(sym)
+                df_sel = load_guarded_market_data(sym, tf, split="selection", allow_holdout=False, stage="STAGE_3_MONTE_CARLO")
+                _, sim_norm = run_backtest_df(
+                    strategy_id=strat_id,
+                    symbol=sym,
+                    timeframe=tf,
+                    df=df_sel,
+                    tick_size=float(asset_cfg["tick_size"]),
+                    slippage_bps=float(asset_cfg["slippage_bps"]),
+                    taker_fee_rate=float(costs["taker_fee_per_side"]),
+                    initial_capital=float(costs["initial_capital"]),
+                    slippage_mult=1.0,
+                    funding_times_ms=ft,
+                    funding_rates=fr,
+                )
+                tr_rets = np.array(
+                    [t.net_pnl_usd / (t.entry_price * t.qty) if (t.entry_price * t.qty) > 0 else 0.0 for t in sim_norm.trades],
+                    dtype=np.float64,
+                )
+                mc_seed = int.from_bytes(hashlib.sha256(f"MC1000:{base_seed}:{strat_id}:{sym}:{tf}".encode("utf-8")).digest()[:8], "little")
+                mc_res = run_trade_shuffle_monte_carlo(tr_rets, initial_capital=float(costs["initial_capital"]), n_shuffles=1000, seed=mc_seed)
+                mc_rows.append({"strategy": strat_id, "timeframe": tf, "symbol": sym, **mc_res})
+
+        mc_report = {
+            "n_shuffles": 1000,
+            "survivors_evaluated": int(len(survivors)),
+            "status": "COMPLETED",
+            "guidance": "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown.",
+            "rows": mc_rows,
+        }
+        (OUT_DIR / "stage3_monte_carlo.json").write_text(json.dumps(mc_report, indent=2), encoding="utf-8")
+        pd.DataFrame(mc_rows).to_csv(OUT_DIR / "stage3_monte_carlo.csv", index=False)
+        log_ledger("STAGE_3_MONTE_CARLO", "COMPLETED_SURVIVOR_SHUFFLES", {"survivors": int(len(survivors)), "rows": len(mc_rows)})
+        print("\n=== STAGE 3 SURVIVOR MONTE CARLO (1,000 TRADE SHUFFLES) ===")
+        print(pd.DataFrame(mc_rows)[["strategy", "timeframe", "symbol", "trades", "backtest_return_pct", "mc_p5_return_pct", "backtest_max_dd_pct", "mc_p95_drawdown_pct"]].to_string(index=False))
 
     # ==========================================================
     # STAGE 4 & 5: HOLDOUT (ONCE) + LIVE SIMULATION (SURVIVORS ONLY)

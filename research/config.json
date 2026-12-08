@@ -55,6 +55,24 @@
         "rr_ratio": 2.0,
         "exit_on_opp_div": true
       }
+    },
+    {
+      "id": "vo_macd",
+      "name": "VO-MACD Strategy",
+      "params": {
+        "vo_fast_len": 5,
+        "vo_slow_len": 10,
+        "vo_mode": "Percentage",
+        "macd_fast": 12,
+        "macd_slow": 26,
+        "macd_sig": 9,
+        "sync_bars": 2,
+        "swing_len": 10,
+        "sl_buffer_pct": 0.15,
+        "tp_mode": "Risk/Reward Ratio",
+        "rr_ratio": 2.0,
+        "exit_on_opp": true
+      }
     }
   ],
   "asset_selection_rule": {
@@ -74,7 +92,7 @@
     {"symbol": "NEARUSDT", "onboard_date": "2020-10-15", "adv_usd_12m": 257760510.79, "tick_size": 0.001, "slippage_bps": 2.61},
     {"symbol": "SUIUSDT", "onboard_date": "2023-05-03", "adv_usd_12m": 231886243.17, "tick_size": 0.0001, "slippage_bps": 2.68}
   ],
-  "timeframes": ["5m", "15m", "30m", "45m", "1h", "2h", "4h"],
+  "timeframes": ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h"],
   "costs_and_sizing": {
     "initial_capital": 10000.0,
     "notional_equity_multiple": 1.0,

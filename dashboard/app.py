@@ -68,6 +68,7 @@ def get_overview():
     funnel_counts = _read_json(ROOT_DIR / "outputs" / "funnel_counts.json")
     funnel_rows = _read_csv_records(ROOT_DIR / "outputs" / "funnel_summary.csv")
     survivors = _read_csv_records(ROOT_DIR / "outputs" / "survivors.csv")
+    stage3_monte_carlo = _read_json(ROOT_DIR / "outputs" / "stage3_monte_carlo.json")
     results = _read_csv_records(ROOT_DIR / "outputs" / "results.csv")
     for r in results:
         if isinstance(r.get("per_year_pnl"), str):
@@ -90,6 +91,7 @@ def get_overview():
             "funnel_counts": funnel_counts,
             "funnel_rows": funnel_rows,
             "survivors": survivors,
+            "stage3_monte_carlo": stage3_monte_carlo,
             "results": results,
             "ledger": ledger,
         }
@@ -112,6 +114,8 @@ def get_legacy_1h(strategy_id: str):
         base = ROOT_DIR / "backtests" / "pvo_macd_1h"
     elif strategy_id == "vo_div":
         base = ROOT_DIR / "backtests" / "vo_div_1h"
+    elif strategy_id == "vo_macd":
+        base = ROOT_DIR / "backtests" / "vo_macd_1h"
     else:
         raise HTTPException(status_code=404, detail="Unknown strategy")
 

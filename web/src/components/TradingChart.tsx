@@ -345,6 +345,8 @@ export default function TradingChart({
               ? "Force Index Div (50,13,5,3)"
               : strategy === "vo_div" || strategy.includes("VO Divergence")
               ? "VO Divergence (5,10,Pct,SR15)"
+              : strategy === "vo_macd" || strategy.includes("VO-MACD")
+              ? "VO-MACD (5,10 | 12,26,9)"
               : "PVO-MACD (12,26,9)"}
           </span>
           {showSma && (strategy === "force_index" || strategy.includes("Force Index")) && hoverSma !== null && (

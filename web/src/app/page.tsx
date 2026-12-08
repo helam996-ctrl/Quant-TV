@@ -56,6 +56,13 @@ interface OverviewPayload {
   funnel_counts: Record<string, unknown>;
   funnel_rows: Record<string, unknown>[];
   survivors: Record<string, unknown>[];
+  stage3_monte_carlo?: {
+    n_shuffles: number;
+    survivors_evaluated: number;
+    status: string;
+    guidance: string;
+    rows: Record<string, unknown>[];
+  } | null;
   results: Record<string, unknown>[];
   ledger: Record<string, unknown>[];
 }
@@ -537,11 +544,12 @@ export default function TradingViewQuantPage() {
     { symbol: "LINKUSDT", tick_size: 0.001, slippage_bps: 3.0 },
     { symbol: "SUIUSDT", tick_size: 0.0001, slippage_bps: 3.0 },
   ];
-  const timeframes = overview?.config?.timeframes ?? ["5m", "15m", "30m", "45m", "1h", "2h", "4h"];
+  const timeframes = overview?.config?.timeframes ?? ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h"];
   const strategies = overview?.config?.strategies ?? [
     { id: "force_index", name: "Force Index Divergence Reversal" },
     { id: "pvo_macd", name: "PVO-MACD Strategy" },
     { id: "vo_div", name: "VO Divergence Strategy" },
+    { id: "vo_macd", name: "VO-MACD Strategy" },
   ];
 
   const allStats = chartData?.summary?.all;
@@ -872,7 +880,7 @@ export default function TradingViewQuantPage() {
               setTesterExpanded(false);
               setActiveTab("funnel");
             }}
-            title={`Research Funnel (${overview?.funnel_rows?.length || 21})`}
+            title={`Research Funnel (${overview?.funnel_rows?.length || 32})`}
           >
             <Filter size={16} />
           </button>
@@ -999,7 +1007,7 @@ export default function TradingViewQuantPage() {
                     ["overview", "Overview"],
                     ["summary", "Performance Summary"],
                     ["trades", `List of Trades (${trades.length})`],
-                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 21})`],
+                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 32})`],
                     ["yearly", "Yearly & 1h Live Sim"],
                     ["data", "Data & Ledger"],
                   ] as [TabKey, string][]
@@ -1343,30 +1351,125 @@ export default function TradingViewQuantPage() {
                 </div>
               )}
 
-              {/* TAB 4: RESEARCH FUNNEL (14) */}
+              {/* TAB 4: RESEARCH FUNNEL */}
               {activeTab === "funnel" && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <div className="tv-kpi-row">
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Stage 1 Grid Pairs</div>
-                      <div className="tv-kpi-v">{overview?.funnel_rows?.length ?? 14}</div>
-                      <div className="tv-kpi-s">2 strategies x 7 timeframes</div>
+                      <div className="tv-kpi-v">{overview?.funnel_rows?.length ?? 32}</div>
+                      <div className="tv-kpi-s">
+                        {strategies.length} strategies x {timeframes.length} timeframes
+                      </div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Stage 2 Gate Survivors</div>
-                      <div className="tv-kpi-v neg">{stage2FunnelCount} / 14</div>
+                      <div className="tv-kpi-v neg">
+                        {stage2FunnelCount} / {overview?.funnel_rows?.length ?? 32}
+                      </div>
                       <div className="tv-kpi-s">Strict C1–C7 out-of-sample criteria</div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Stage 3 Survivors</div>
-                      <div className="tv-kpi-v neg">{stage3SurvivorCount} / 14</div>
-                      <div className="tv-kpi-s">0 strategies advance to Holdout</div>
+                      <div className="tv-kpi-v neg">
+                        {stage3SurvivorCount} / {overview?.funnel_rows?.length ?? 32}
+                      </div>
+                      <div className="tv-kpi-s">
+                        {stage3SurvivorCount === 0
+                          ? "0 strategies advance to Holdout"
+                          : `${stage3SurvivorCount} survivor(s) advance to Holdout`}
+                      </div>
                     </div>
                     <div className="tv-kpi">
                       <div className="tv-kpi-l">Null Pass Rate</div>
-                      <div className="tv-kpi-v pos">0.0%</div>
-                      <div className="tv-kpi-s">200 block-bootstraps per pair</div>
+                      <div className="tv-kpi-v pos">
+                        {fmtNum(
+                          Number((overview?.funnel_counts as Record<string, number> | undefined)?.null_pass_rate ?? 0) *
+                            100,
+                          1
+                        )}
+                        %
+                      </div>
+                      <div className="tv-kpi-s">
+                        {Number(
+                          (overview?.funnel_counts as Record<string, number> | undefined)?.null_trials_evaluated ?? 6400
+                        ).toLocaleString()}{" "}
+                        null block-bootstraps
+                      </div>
                     </div>
+                  </div>
+
+                  {/* Post-Stage-3 Survivor Monte Carlo (1,000 Trade Shuffles) */}
+                  <div
+                    style={{
+                      background: "#121722",
+                      border: "1px solid #2a2e39",
+                      borderRadius: 6,
+                      padding: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 6,
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, fontSize: 12 }}>
+                        Post-Stage 3 Monte Carlo — 1,000 Trade-Sequence Shuffles (Live Drawdown Budget)
+                      </span>
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {overview?.stage3_monte_carlo?.guidance ??
+                          "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown."}
+                      </span>
+                    </div>
+                    {(overview?.stage3_monte_carlo?.rows ?? []).length === 0 ? (
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Status: <b>{overview?.stage3_monte_carlo?.status ?? "NO_SURVIVORS"}</b> — `0` strategies
+                        passed all 7 Stage 3 criteria, so no survivor qualified for 1,000-shuffle live drawdown
+                        budgeting or Stage 4 Holdout.
+                      </div>
+                    ) : (
+                      <div className="tv-table-wrap">
+                        <table className="tv-table">
+                          <thead>
+                            <tr>
+                              <th className="left">Strategy</th>
+                              <th className="left">TF</th>
+                              <th className="left">Symbol</th>
+                              <th>Trades</th>
+                              <th>Backtest Ret %</th>
+                              <th>5th %ile Ret %</th>
+                              <th>Backtest DD %</th>
+                              <th>95th %ile DD % (Live Budget)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(overview?.stage3_monte_carlo?.rows ?? []).map((mc, idx) => (
+                              <tr key={idx}>
+                                <td className="left">{String(mc.strategy)}</td>
+                                <td className="left">{String(mc.timeframe)}</td>
+                                <td className="left">{String(mc.symbol)}</td>
+                                <td>{String(mc.trades)}</td>
+                                <td className={Number(mc.backtest_return_pct) >= 0 ? "pos" : "neg"}>
+                                  {fmtNum(mc.backtest_return_pct)}%
+                                </td>
+                                <td className={Number(mc.mc_p5_return_pct) >= 0 ? "pos" : "neg"}>
+                                  {fmtNum(mc.mc_p5_return_pct)}%
+                                </td>
+                                <td className="neg">-{fmtNum(mc.backtest_max_dd_pct)}%</td>
+                                <td className="neg" style={{ fontWeight: 700 }}>
+                                  -{fmtNum(mc.mc_p95_drawdown_pct)}%
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
 
                   <div className="tv-table-wrap">
