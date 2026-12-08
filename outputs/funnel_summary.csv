@@ -1,9 +1,9 @@
 strategy,timeframe,median_pf,pct_assets_pf_gt_1,min_trades,pct_positive_years,portfolio_ex_top5_usd,median_ex_top5_usd,adj_best_median_pf,stress_median_pf,random_baseline_pctile,c1_pf_breadth,c2_min_trades,c3_pos_years,c4_ex_top5,c5_adj_plateau,c6_stress_pf,c7_random_95,passed_all
-supertrend_r1s1,1m,0.6424,0.0,1115,0.0,-131592.47,-13056.18,0.7847,0.4307,100.0,False,True,False,False,False,False,True,False
-supertrend_r1s1,5m,0.7847,0.0,328,0.2,-152571.29,-15422.95,0.8055,0.6565,85.5,False,True,False,False,False,False,False,False
-supertrend_r1s1,15m,0.8055,0.1,228,0.4,-173956.77,-16172.19,0.9056,0.7377,47.0,False,True,False,False,False,False,False,False
-supertrend_r1s1,30m,0.9056,0.2,120,0.4,-267544.24,-21034.19,0.8949,0.8535,89.0,False,True,False,False,False,False,False,False
-supertrend_r1s1,45m,0.8949,0.2,93,0.4,-256670.73,-23540.65,0.9318,0.8427,84.5,False,False,False,False,False,False,False,False
-supertrend_r1s1,1h,0.9318,0.2,77,0.4,-298928.04,-24000.12,1.05,0.8883,96.0,False,False,False,False,True,False,True,False
-supertrend_r1s1,2h,1.05,0.6,36,0.8,-508695.68,-27026.3,1.1099,0.9912,100.0,False,False,True,False,True,False,True,False
-supertrend_r1s1,4h,1.1099,0.8,20,0.8,-433992.96,-24719.74,1.05,1.0724,100.0,True,False,True,False,True,True,True,False
+supertrend_r1s1,1m,0.6591,0.0,1165,0.0,-132311.93,-13143.67,0.7681,0.4208,100.0,False,True,False,False,False,False,True,False
+supertrend_r1s1,5m,0.7681,0.0,414,0.2,-145349.1,-14407.49,0.8276,0.6285,91.0,False,True,False,False,False,False,False,False
+supertrend_r1s1,15m,0.8276,0.0,303,0.4,-166075.27,-15517.49,0.8312,0.6844,92.5,False,True,False,False,False,False,False,False
+supertrend_r1s1,30m,0.8312,0.1,185,0.2,-204842.49,-20525.35,0.8276,0.7641,74.0,False,True,False,False,False,False,False,False
+supertrend_r1s1,45m,0.791,0.2,173,0.6,-194273.81,-19232.28,0.8352,0.7365,40.0,False,True,True,False,False,False,False,False
+supertrend_r1s1,1h,0.8352,0.2,152,0.2,-223066.83,-20698.33,0.8419,0.7615,73.0,False,True,False,False,False,False,False,False
+supertrend_r1s1,2h,0.8419,0.4,99,0.8,-342342.39,-22509.39,0.8352,0.7913,76.5,False,False,True,False,False,False,False,False
+supertrend_r1s1,4h,0.8268,0.4,60,0.6,-319101.73,-18840.85,0.8419,0.7538,69.0,False,False,True,False,False,False,False,False

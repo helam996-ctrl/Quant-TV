@@ -10,7 +10,7 @@
   },
   "stage_0b_0d_fill_and_live_parity": {
     "supertrend_r1s1": {
-      "trades_verified": 147,
+      "trades_verified": 222,
       "same_bar_fills": 0,
       "fill_price_mismatches": 0,
       "live_sim_trade_diffs": 0,

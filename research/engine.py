@@ -106,6 +106,7 @@ class SupertrendR1S1Streamer:
         self.exit_mode = "Candle Close Crosses Supertrend"
         self.use_fixed_tp = False
         self.rr_ratio = 2.0
+        self.stop_loss_pct = 0.015
         self.cancel_bars = 2
         self.use_eod = True
         self.reset()
@@ -234,12 +235,14 @@ class SupertrendR1S1Streamer:
                 if (trig - supertrend) > 0.0:
                     sig.entry_side = "Long"
                     sig.entry_stop_price = trig
+                    sig.sl_price = trig * (1.0 - self.stop_loss_pct)
                     sig.entry_cancel_bars = self.cancel_bars
             elif short_cond:
                 trig = max(EPS, (close_px if self.entry_mode == "Close Price Stop" else low_px) - self.tick_size)
                 if (supertrend - trig) > 0.0:
                     sig.entry_side = "Short"
                     sig.entry_stop_price = trig
+                    sig.sl_price = trig * (1.0 + self.stop_loss_pct)
                     sig.entry_cancel_bars = self.cancel_bars
 
             if position_side > 0 and (close_px < supertrend or st_bear):
@@ -475,12 +478,13 @@ class LiveSimulator:
                 exited = False
                 exit_px = 0.0
                 reason = ""
+                check_open_gap = not (self.entry_bar == self.bar_idx and self.entry_stop_price_active is not None)
                 if self.pos_side == 1:
-                    if self.active_sl is not None and open_px <= self.active_sl:
+                    if check_open_gap and self.active_sl is not None and open_px <= self.active_sl:
                         exit_px = max(EPS, open_px - self._slip(open_px))
                         reason = "Stop Loss"
                         exited = True
-                    elif self.active_tp is not None and open_px >= self.active_tp:
+                    elif check_open_gap and self.active_tp is not None and open_px >= self.active_tp:
                         exit_px = open_px
                         reason = "Take Profit"
                         exited = True
@@ -493,11 +497,11 @@ class LiveSimulator:
                         reason = "Take Profit"
                         exited = True
                 else:
-                    if self.active_sl is not None and open_px >= self.active_sl:
+                    if check_open_gap and self.active_sl is not None and open_px >= self.active_sl:
                         exit_px = open_px + self._slip(open_px)
                         reason = "Stop Loss"
                         exited = True
-                    elif self.active_tp is not None and open_px <= self.active_tp:
+                    elif check_open_gap and self.active_tp is not None and open_px <= self.active_tp:
                         exit_px = open_px
                         reason = "Take Profit"
                         exited = True

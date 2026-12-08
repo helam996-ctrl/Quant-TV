@@ -3,13 +3,14 @@
   "strategies": [
     {
       "id": "supertrend_r1s1",
-      "name": "Supertrend + R1/S1 Pivot Breakout (Aseem Singhal)",
+      "name": "Supertrend + R1/S1 Pivot Breakout (Aseem Singhal + 1.5% SL)",
       "params": {
         "atr_period": 7,
         "factor": 3.0,
         "pivot_tf": "D",
         "entry_mode": "Close Price Stop",
         "exit_mode": "Candle Close Crosses Supertrend",
+        "stop_loss_pct": 1.5,
         "use_fixed_tp": false,
         "rr_ratio": 2.0,
         "cancel_bars": 2,
