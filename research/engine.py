@@ -24,6 +24,10 @@ class BarSignal:
     opp_close_long: bool = False
     opp_close_short: bool = False
     exit_active_on_entry_bar: bool = True
+    entry_stop_price: float | None = None
+    entry_cancel_bars: int = 0
+    cancel_pending: bool = False
+    close_reason: str | None = None
 
 
 class StrategyStreamer(Protocol):
@@ -90,24 +94,44 @@ class _PineRMA:
 
 
 
-class CommodityCorrPart2Streamer:
-    """Exact Pine Script v5 'Commodity Correlation Part 2 (Inverse S/R + 2x ATR, 1:3)'."""
+
+
+class SupertrendR1S1Streamer:
+    """Exact Pine Script v5 'Supertrend + R1/S1 Pivot Breakout (Aseem Singhal)'."""
 
     def __init__(self) -> None:
-        self.sr_lookback = 30
-        self.min_touches = 2
-        self.touch_tol_pct = 0.30
-        self.atr_period = 14
-        self.atr_mult_sl = 2.0
-        self.rr_ratio = 3.0
+        self.atr_period = 7
+        self.factor = 3.0
+        self.entry_mode = "Close Price Stop"
+        self.exit_mode = "Candle Close Crosses Supertrend"
+        self.use_fixed_tp = False
+        self.rr_ratio = 2.0
+        self.cancel_bars = 2
+        self.use_eod = True
         self.reset()
 
     def reset(self) -> None:
         self.bar_idx = -1
+        self.open_time_ms = 0
+        self.tick_size = 0.0
         self.prev_close: float | None = None
         self.rma_tr = _PineRMA(self.atr_period)
-        self.prior_highs: deque[float] = deque(maxlen=self.sr_lookback)
-        self.prior_lows: deque[float] = deque(maxlen=self.sr_lookback)
+        self.prev_upper = math.nan
+        self.prev_lower = math.nan
+        self.prev_supertrend = math.nan
+        self.direction = 1
+
+        self.cur_day: int | None = None
+        self.cur_d_high = 0.0
+        self.cur_d_low = 0.0
+        self.cur_d_close = 0.0
+        self.prev_d_high: float | None = None
+        self.prev_d_low: float | None = None
+        self.prev_d_close: float | None = None
+
+    def set_bar_context(self, open_time_ms: int, tick_size: float = 0.0) -> None:
+        self.open_time_ms = open_time_ms
+        self.tick_size = tick_size
 
     def on_bar(
         self,
@@ -120,6 +144,27 @@ class CommodityCorrPart2Streamer:
     ) -> BarSignal:
         self.bar_idx += 1
 
+        day_id = self.open_time_ms // 86_400_000
+        if self.cur_day is None:
+            self.cur_day = day_id
+            self.cur_d_high = high_px
+            self.cur_d_low = low_px
+            self.cur_d_close = close_px
+        elif day_id != self.cur_day:
+            self.prev_d_high = self.cur_d_high
+            self.prev_d_low = self.cur_d_low
+            self.prev_d_close = self.cur_d_close
+            self.cur_day = day_id
+            self.cur_d_high = high_px
+            self.cur_d_low = low_px
+            self.cur_d_close = close_px
+        else:
+            if high_px > self.cur_d_high:
+                self.cur_d_high = high_px
+            if low_px < self.cur_d_low:
+                self.cur_d_low = low_px
+            self.cur_d_close = close_px
+
         if self.prev_close is None:
             tr = high_px - low_px
         else:
@@ -129,53 +174,97 @@ class CommodityCorrPart2Streamer:
                 abs(low_px - self.prev_close),
             )
         atr_val = self.rma_tr.update(tr)
+        supertrend = math.nan
+        if not math.isnan(atr_val):
+            hl2 = 0.5 * (high_px + low_px)
+            basic_upper = hl2 + self.factor * atr_val
+            basic_lower = hl2 - self.factor * atr_val
+            if math.isnan(self.prev_upper):
+                final_upper = basic_upper
+                final_lower = basic_lower
+                self.direction = 1
+            else:
+                final_lower = (
+                    basic_lower
+                    if (basic_lower > self.prev_lower or self.prev_close < self.prev_lower)
+                    else self.prev_lower
+                )
+                final_upper = (
+                    basic_upper
+                    if (basic_upper < self.prev_upper or self.prev_close > self.prev_upper)
+                    else self.prev_upper
+                )
+                if self.prev_supertrend == self.prev_upper:
+                    self.direction = -1 if close_px > final_upper else 1
+                else:
+                    self.direction = 1 if close_px < final_lower else -1
+            supertrend = final_lower if self.direction == -1 else final_upper
+            self.prev_upper = final_upper
+            self.prev_lower = final_lower
+            self.prev_supertrend = supertrend
+
+        self.prev_close = close_px
+
+        sec_in_day = (self.open_time_ms // 1000) % 86400
+        hm = (sec_in_day // 3600) * 100 + ((sec_in_day % 3600) // 60)
+        in_eod = self.use_eod and (1515 <= hm < 1530)
 
         sig = BarSignal(exit_active_on_entry_bar=True)
 
         if (
-            self.prev_close is not None
-            and len(self.prior_highs) == self.sr_lookback
-            and not math.isnan(atr_val)
-            and atr_val > 0.0
+            self.prev_d_high is not None
+            and self.prev_d_low is not None
+            and self.prev_d_close is not None
+            and not math.isnan(supertrend)
         ):
-            res = max(self.prior_highs)
-            sup = min(self.prior_lows)
-            height = res - sup
-            if height > 0.0:
-                if close_px < sup and self.prev_close >= sup and close_px < open_px:
-                    res_tol = res * (self.touch_tol_pct / 100.0)
-                    sup_tol = sup * (self.touch_tol_pct / 100.0)
-                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
-                    if res_touches >= self.min_touches:
-                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
-                        if sup_touches >= self.min_touches and position_side == 0:
-                            sl_dist = atr_val * self.atr_mult_sl
-                            tp_dist = sl_dist * self.rr_ratio
-                            sig.entry_side = "Long"
-                            sig.sl_price = close_px - sl_dist
-                            sig.tp_price = close_px + tp_dist
-                elif close_px > res and self.prev_close <= res and close_px > open_px:
-                    res_tol = res * (self.touch_tol_pct / 100.0)
-                    sup_tol = sup * (self.touch_tol_pct / 100.0)
-                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
-                    if res_touches >= self.min_touches:
-                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
-                        if sup_touches >= self.min_touches and position_side == 0:
-                            sl_dist = atr_val * self.atr_mult_sl
-                            tp_dist = sl_dist * self.rr_ratio
-                            sig.entry_side = "Short"
-                            sig.sl_price = close_px + sl_dist
-                            sig.tp_price = close_px - tp_dist
+            pivot = (self.prev_d_high + self.prev_d_low + self.prev_d_close) / 3.0
+            r1 = 2.0 * pivot - self.prev_d_low
+            s1 = 2.0 * pivot - self.prev_d_high
 
-        self.prior_highs.append(high_px)
-        self.prior_lows.append(low_px)
-        self.prev_close = close_px
+            st_bull = self.direction < 0
+            st_bear = self.direction > 0
+            is_bull_candle = (close_px > open_px) and (close_px > r1)
+            is_bear_candle = (close_px < open_px) and (close_px < s1)
+
+            long_cond = (close_px > r1) and st_bull and is_bull_candle and (not in_eod) and (position_side == 0)
+            short_cond = (close_px < s1) and st_bear and is_bear_candle and (not in_eod) and (position_side == 0)
+
+            if long_cond:
+                trig = (close_px if self.entry_mode == "Close Price Stop" else high_px) + self.tick_size
+                if (trig - supertrend) > 0.0:
+                    sig.entry_side = "Long"
+                    sig.entry_stop_price = trig
+                    sig.entry_cancel_bars = self.cancel_bars
+            elif short_cond:
+                trig = max(EPS, (close_px if self.entry_mode == "Close Price Stop" else low_px) - self.tick_size)
+                if (supertrend - trig) > 0.0:
+                    sig.entry_side = "Short"
+                    sig.entry_stop_price = trig
+                    sig.entry_cancel_bars = self.cancel_bars
+
+            if position_side > 0 and (close_px < supertrend or st_bear):
+                sig.opp_close_long = True
+                sig.close_reason = "Close Below Supertrend"
+            elif position_side < 0 and (close_px > supertrend or st_bull):
+                sig.opp_close_short = True
+                sig.close_reason = "Close Above Supertrend"
+
+        if in_eod:
+            sig.cancel_pending = True
+            sig.entry_side = None
+            if position_side > 0:
+                sig.opp_close_long = True
+                sig.close_reason = "3:15 PM Intraday Exit"
+            elif position_side < 0:
+                sig.opp_close_short = True
+                sig.close_reason = "3:15 PM Intraday Exit"
+
         return sig
 
 
 def make_strategy(strategy_id: str) -> StrategyStreamer:
-    if strategy_id == "commodity_corr_p2":
-        return CommodityCorrPart2Streamer()
+    if strategy_id == "supertrend_r1s1":
+        return SupertrendR1S1Streamer()
     raise ValueError(repr(strategy_id))
 
 
@@ -196,6 +285,7 @@ class ClosedTrade:
     exit_reason: str
     sl_price: float | None = None
     tp_price: float | None = None
+    entry_stop_price: float | None = None
 
 
 class LiveSimulator:
@@ -238,8 +328,9 @@ class LiveSimulator:
         self.active_tp: float | None = None
         self.exit_orders_active = False
 
-        self.queued_entry: tuple[str, float, float, bool] | None = None
+        self.queued_entry: tuple[str, float | None, float | None, float | None, bool, int] | None = None
         self.queued_close_reason: str | None = None
+        self.entry_stop_price_active: float | None = None
         self.bars_in_position = 0
 
         self.equity_close: list[float] = []
@@ -290,12 +381,14 @@ class LiveSimulator:
                 exit_reason=reason,
                 sl_price=self.active_sl,
                 tp_price=self.active_tp,
+                entry_stop_price=self.entry_stop_price_active,
             )
         )
         self.pos_side = 0
         self.qty = 0.0
         self.active_sl = None
         self.active_tp = None
+        self.entry_stop_price_active = None
         self.exit_orders_active = False
 
     def step_bar(
@@ -314,26 +407,39 @@ class LiveSimulator:
 
         if warmup_only:
             self._apply_funding_up_to(close_time_ms, close_px, inclusive=True)
+            if hasattr(self.strategy, "set_bar_context"):
+                self.strategy.set_bar_context(open_time_ms, self.tick_size)
             self.strategy.on_bar(open_px, high_px, low_px, close_px, volume, 0)
             return
 
         # Advance past any funding before bar open
         self._apply_funding_up_to(open_time_ms, open_px, inclusive=False)
 
-        # 1. Execute queued opposite-signal market close at bar open
+        # 1. Execute queued opposite-signal / close-cross market close at bar open
         if self.pos_side != 0 and self.queued_close_reason is not None:
             slip = self._slip(open_px)
             exit_px = max(EPS, open_px - slip) if self.pos_side == 1 else open_px + slip
             self._close_position(self.bar_idx, open_time_ms, exit_px, self.queued_close_reason)
             self.queued_close_reason = None
 
-        # 2. Execute queued entry at bar open (1x notional of equity, no leverage)
+        # 2. Execute queued market or pending stop entry (1x notional of equity, no leverage)
         if self.pos_side == 0 and self.queued_entry is not None:
-            side_str, sl_px, tp_px, exit_imm = self.queued_entry
+            side_str, stop_px, sl_px, tp_px, exit_imm, ttl = self.queued_entry
             self.queued_entry = None
-            if self.cash > 0.0 and open_px > 0.0:
-                slip = self._slip(open_px)
-                fill_px = open_px + slip if side_str == "Long" else max(EPS, open_px - slip)
+            triggered = False
+            ref_px = open_px
+            if stop_px is None:
+                triggered = True
+            elif side_str == "Long" and high_px >= stop_px:
+                triggered = True
+                ref_px = max(open_px, stop_px)
+            elif side_str == "Short" and low_px <= stop_px:
+                triggered = True
+                ref_px = min(open_px, stop_px)
+
+            if triggered and self.cash > 0.0 and ref_px > 0.0:
+                slip = self._slip(ref_px)
+                fill_px = ref_px + slip if side_str == "Long" else max(EPS, ref_px - slip)
                 qty = self.cash / fill_px  # 1x notional of equity
                 ent_fee = qty * fill_px * self.taker_fee_rate
                 self.cash -= ent_fee
@@ -346,7 +452,12 @@ class LiveSimulator:
                 self.pos_funding_paid = 0.0
                 self.active_sl = sl_px
                 self.active_tp = tp_px
+                self.entry_stop_price_active = stop_px
                 self.exit_orders_active = exit_imm
+            elif not triggered and stop_px is not None:
+                ttl -= 1
+                if ttl > 0:
+                    self.queued_entry = (side_str, stop_px, sl_px, tp_px, exit_imm, ttl)
 
         # 3. Check active SL/TP intrabar (conservative: SL wins ties!)
         best_eq = self.cash
@@ -360,41 +471,41 @@ class LiveSimulator:
                 best_eq = self.cash + (self.entry_price - low_px) * self.qty
                 worst_eq = self.cash + (self.entry_price - high_px) * self.qty
 
-            if self.exit_orders_active and self.active_sl is not None and self.active_tp is not None:
+            if self.exit_orders_active and (self.active_sl is not None or self.active_tp is not None):
                 exited = False
                 exit_px = 0.0
                 reason = ""
                 if self.pos_side == 1:
-                    if open_px <= self.active_sl:
+                    if self.active_sl is not None and open_px <= self.active_sl:
                         exit_px = max(EPS, open_px - self._slip(open_px))
                         reason = "Stop Loss"
                         exited = True
-                    elif open_px >= self.active_tp:
+                    elif self.active_tp is not None and open_px >= self.active_tp:
                         exit_px = open_px
                         reason = "Take Profit"
                         exited = True
-                    elif low_px <= self.active_sl:
+                    elif self.active_sl is not None and low_px <= self.active_sl:
                         exit_px = max(EPS, self.active_sl - self._slip(self.active_sl))
                         reason = "Stop Loss"
                         exited = True
-                    elif high_px >= self.active_tp:
+                    elif self.active_tp is not None and high_px >= self.active_tp:
                         exit_px = self.active_tp
                         reason = "Take Profit"
                         exited = True
                 else:
-                    if open_px >= self.active_sl:
+                    if self.active_sl is not None and open_px >= self.active_sl:
                         exit_px = open_px + self._slip(open_px)
                         reason = "Stop Loss"
                         exited = True
-                    elif open_px <= self.active_tp:
+                    elif self.active_tp is not None and open_px <= self.active_tp:
                         exit_px = open_px
                         reason = "Take Profit"
                         exited = True
-                    elif high_px >= self.active_sl:
+                    elif self.active_sl is not None and high_px >= self.active_sl:
                         exit_px = self.active_sl + self._slip(self.active_sl)
                         reason = "Stop Loss"
                         exited = True
-                    elif low_px <= self.active_tp:
+                    elif self.active_tp is not None and low_px <= self.active_tp:
                         exit_px = self.active_tp
                         reason = "Take Profit"
                         exited = True
@@ -422,19 +533,31 @@ class LiveSimulator:
         self.equity_low.append(worst_eq)
         self.bar_times_ms.append(open_time_ms)
 
-        # 6. Evaluate strategy on bar close (fills on next bar open!)
+        # 6. Evaluate strategy on bar close (fills on next bar open / pending stop!)
+        if hasattr(self.strategy, "set_bar_context"):
+            self.strategy.set_bar_context(open_time_ms, self.tick_size)
         sig = self.strategy.on_bar(open_px, high_px, low_px, close_px, volume, self.pos_side)
-        if self.pos_side == 0 and sig.entry_side is not None and sig.sl_price is not None and sig.tp_price is not None:
-            self.queued_entry = (sig.entry_side, sig.sl_price, sig.tp_price, sig.exit_active_on_entry_bar)
+        if sig.cancel_pending:
+            self.queued_entry = None
+        if self.pos_side == 0 and sig.entry_side is not None and not sig.cancel_pending:
+            if sig.entry_stop_price is not None or (sig.sl_price is not None and sig.tp_price is not None):
+                self.queued_entry = (
+                    sig.entry_side,
+                    sig.entry_stop_price,
+                    sig.sl_price,
+                    sig.tp_price,
+                    sig.exit_active_on_entry_bar,
+                    max(1, sig.entry_cancel_bars),
+                )
         elif self.pos_side == 1:
             if sig.opp_close_long:
-                self.queued_close_reason = "Opposite Bearish Signal"
+                self.queued_close_reason = sig.close_reason or "Opposite Bearish Signal"
                 self.exit_orders_active = False
             else:
                 self.exit_orders_active = True
         elif self.pos_side == -1:
             if sig.opp_close_short:
-                self.queued_close_reason = "Opposite Bullish Signal"
+                self.queued_close_reason = sig.close_reason or "Opposite Bullish Signal"
                 self.exit_orders_active = False
             else:
                 self.exit_orders_active = True

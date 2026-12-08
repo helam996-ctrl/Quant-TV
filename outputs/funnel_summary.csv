@@ -1,9 +1,9 @@
 strategy,timeframe,median_pf,pct_assets_pf_gt_1,min_trades,pct_positive_years,portfolio_ex_top5_usd,median_ex_top5_usd,adj_best_median_pf,stress_median_pf,random_baseline_pctile,c1_pf_breadth,c2_min_trades,c3_pos_years,c4_ex_top5,c5_adj_plateau,c6_stress_pf,c7_random_95,passed_all
-commodity_corr_p2,1m,0.6025,0.0,7499,0.2,-113854.73,-11241.67,0.7356,0.3762,100.0,False,True,False,False,False,False,True,False
-commodity_corr_p2,5m,0.7356,0.0,1141,0.0,-119626.04,-12200.83,0.8451,0.5903,89.0,False,True,False,False,False,False,False,False
-commodity_corr_p2,15m,0.8451,0.1,257,0.0,-124133.59,-13007.59,0.8177,0.7624,90.5,False,True,False,False,False,False,False,False
-commodity_corr_p2,30m,0.8177,0.1,97,0.4,-119068.36,-13231.71,0.94,0.7548,60.5,False,False,False,False,False,False,False,False
-commodity_corr_p2,45m,0.94,0.3,46,0.4,-99868.51,-10231.83,0.8822,0.868,97.5,False,False,False,False,False,False,True,False
-commodity_corr_p2,1h,0.8822,0.1,31,0.4,-108518.79,-12365.83,0.94,0.8268,87.0,False,False,False,False,False,False,False,False
-commodity_corr_p2,2h,0.8423,0.2,8,0.0,-90811.38,-9665.94,0.8822,0.787,66.0,False,False,False,False,False,False,False,False
-commodity_corr_p2,4h,0.7737,0.4,2,0.6,-84440.44,-9446.34,0.8423,0.7479,60.0,False,False,True,False,False,False,False,False
+supertrend_r1s1,1m,0.6424,0.0,1115,0.0,-131592.47,-13056.18,0.7847,0.4307,100.0,False,True,False,False,False,False,True,False
+supertrend_r1s1,5m,0.7847,0.0,328,0.2,-152571.29,-15422.95,0.8055,0.6565,85.5,False,True,False,False,False,False,False,False
+supertrend_r1s1,15m,0.8055,0.1,228,0.4,-173956.77,-16172.19,0.9056,0.7377,47.0,False,True,False,False,False,False,False,False
+supertrend_r1s1,30m,0.9056,0.2,120,0.4,-267544.24,-21034.19,0.8949,0.8535,89.0,False,True,False,False,False,False,False,False
+supertrend_r1s1,45m,0.8949,0.2,93,0.4,-256670.73,-23540.65,0.9318,0.8427,84.5,False,False,False,False,False,False,False,False
+supertrend_r1s1,1h,0.9318,0.2,77,0.4,-298928.04,-24000.12,1.05,0.8883,96.0,False,False,False,False,True,False,True,False
+supertrend_r1s1,2h,1.05,0.6,36,0.8,-508695.68,-27026.3,1.1099,0.9912,100.0,False,False,True,False,True,False,True,False
+supertrend_r1s1,4h,1.1099,0.8,20,0.8,-433992.96,-24719.74,1.05,1.0724,100.0,True,False,True,False,True,True,True,False

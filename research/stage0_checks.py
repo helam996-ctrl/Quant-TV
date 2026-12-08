@@ -50,15 +50,17 @@ def run_lookahead_test(df: pd.DataFrame) -> dict:
     l = sub["low"].to_numpy(dtype=np.float64)
     c = sub["close"].to_numpy(dtype=np.float64)
     v = sub["volume"].to_numpy(dtype=np.float64)
+    ot_ms = ((sub["open_time"] - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(milliseconds=1)).to_numpy(dtype=np.int64)
 
     results = {}
     for strat_id in [s["id"] for s in get_config().get("strategies", [])]:
         # Full run signal sequence (evaluating both flat and in-pos perspectives)
         st_full = make_strategy(strat_id)
-        full_sigs = [
-            _sig_tuple(st_full.on_bar(float(o[i]), float(h[i]), float(l[i]), float(c[i]), float(v[i]), 0))
-            for i in range(len(sub))
-        ]
+        full_sigs = []
+        for i in range(len(sub)):
+            if hasattr(st_full, "set_bar_context"):
+                st_full.set_bar_context(int(ot_ms[i]), 0.1)
+            full_sigs.append(_sig_tuple(st_full.on_bar(float(o[i]), float(h[i]), float(l[i]), float(c[i]), float(v[i]), 0)))
 
         # Sample bars including signal bars and pivot-confirmation bars
         sig_indices = [i for i, s in enumerate(full_sigs) if s[0] is not None or s[3] or s[4]]
@@ -69,6 +71,8 @@ def run_lookahead_test(df: pd.DataFrame) -> dict:
             st_trunc = make_strategy(strat_id)
             last_sig = None
             for k in range(t + 1):
+                if hasattr(st_trunc, "set_bar_context"):
+                    st_trunc.set_bar_context(int(ot_ms[k]), 0.1)
                 last_sig = _sig_tuple(
                     st_trunc.on_bar(float(o[k]), float(h[k]), float(l[k]), float(c[k]), float(v[k]), 0)
                 )
@@ -131,7 +135,7 @@ def run_fill_model_and_parity_test(df_sel: pd.DataFrame, funding_df: pd.DataFram
             ct_ms = int((row.close_time - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(milliseconds=1))
             live.step_bar(ot_ms, ct_ms, float(row.open), float(row.high), float(row.low), float(row.close), float(row.volume))
 
-        # Check Stage 0(b): no same-bar fills; every entry opens at open[entry_bar] +/- slip
+        # Check Stage 0(b): no same-bar fills; every entry matches open[entry_bar] or pending stop trigger + slip
         same_bar_fills = 0
         fill_price_mismatches = 0
         opens = win["open"].to_numpy(dtype=np.float64)
@@ -139,11 +143,15 @@ def run_fill_model_and_parity_test(df_sel: pd.DataFrame, funding_df: pd.DataFram
             if tr.entry_bar <= 0:
                 same_bar_fills += 1
             raw_open = float(opens[tr.entry_bar])
-            slip = max(slip_bps * 1e-4 * raw_open, tick)
-            expected_px = raw_open + slip if tr.side == "Long" else raw_open - slip
+            if tr.entry_stop_price is not None:
+                ref_px = max(raw_open, tr.entry_stop_price) if tr.side == "Long" else min(raw_open, tr.entry_stop_price)
+            else:
+                ref_px = raw_open
+            slip = max(slip_bps * 1e-4 * ref_px, tick)
+            expected_px = ref_px + slip if tr.side == "Long" else max(1e-12, ref_px - slip)
             if abs(tr.entry_price - expected_px) > 1e-9:
                 fill_price_mismatches += 1
-            if tr.exit_reason.startswith("Opposite") and tr.exit_bar <= tr.entry_bar:
+            if (tr.exit_reason.startswith("Opposite") or "Supertrend" in tr.exit_reason or "Intraday" in tr.exit_reason) and tr.exit_bar <= tr.entry_bar:
                 same_bar_fills += 1
 
         # Check Stage 0(d): 100% trade-list parity

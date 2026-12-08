@@ -51,3 +51,9 @@ To refresh or re-download specific pairs/timeframes:
 python3.11 scripts/download_binance_history.py --symbols BTCUSDT ETHUSDT --intervals 1h 4h --force
 python3.11 scripts/verify_data.py
 ```
+
+
+
+to run the dashboard 
+
+python3.11 -m uvicorn dashboard.app:app --host 127.0.0.1 --port 8500
