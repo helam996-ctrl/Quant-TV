@@ -526,6 +526,45 @@ def main() -> int:
 
     log_ledger("STAGE_1", "START_SELECTION_AND_RANDOM_BASELINE", {"combos": len(cfg["strategies"]) * len(assets) * len(timeframes), "n_sims": n_sims})
 
+    if len(cfg["strategies"]) == 0:
+        pd.DataFrame([]).to_csv(OUT_DIR / "results.csv", index=False)
+        pd.DataFrame([]).to_csv(OUT_DIR / "funnel_summary.csv", index=False)
+        pd.DataFrame([]).to_csv(OUT_DIR / "survivors.csv", index=False)
+        pd.DataFrame([]).to_csv(OUT_DIR / "holdout_results.csv", index=False)
+        pd.DataFrame([]).to_csv(OUT_DIR / "live_sim_comparison.csv", index=False)
+        pd.DataFrame([]).to_csv(OUT_DIR / "stage3_monte_carlo.csv", index=False)
+        funnel_counts = {
+            "combinations_tested": 0,
+            "pass_c1_pf_and_breadth": 0,
+            "pass_c2_min_trades": 0,
+            "pass_c3_positive_years": 0,
+            "pass_c4_ex_top5": 0,
+            "pass_c5_adj_plateau": 0,
+            "pass_c6_stress_pf": 0,
+            "pass_c7_random_95": 0,
+            "number_passing_all_7": 0,
+            "null_trials_evaluated": 0,
+            "null_passes_c1_to_6": 0,
+            "null_passes_all_7": 0,
+            "null_pass_rate": 0.0,
+            "expected_to_pass_by_chance": 0.0,
+        }
+        (OUT_DIR / "funnel_counts.json").write_text(json.dumps(funnel_counts, indent=2), encoding="utf-8")
+        mc_report = {
+            "n_shuffles": 1000,
+            "survivors_evaluated": 0,
+            "status": "CLEAN_SLATE",
+            "guidance": "The 95th percentile drawdown is the number to budget for in live trading, not the backtest drawdown.",
+            "rows": [],
+        }
+        (OUT_DIR / "stage3_monte_carlo.json").write_text(json.dumps(mc_report, indent=2), encoding="utf-8")
+        if CHARTS_DIR.exists():
+            for png in CHARTS_DIR.glob("*.png"):
+                png.unlink()
+        log_ledger("STAGE_1_3", "CLEAN_SLATE_NO_STRATEGIES", funnel_counts)
+        print("Clean slate: 0 passing strategies configured.")
+        return 0
+
     t0 = time.time()
     all_rows: list[dict] = []
     # random_store[(strategy, timeframe)][asset_idx][sim_idx] -> sim dict

@@ -172,7 +172,7 @@ export default function TradingViewQuantPage() {
   const [legacyData, setLegacyData] = useState<LegacyPayload | null>(null);
   const [dataAudit, setDataAudit] = useState<DataAuditPayload | null>(null);
 
-  const [strategy, setStrategy] = useState<string>("pvo_macd");
+  const [strategy, setStrategy] = useState<string>("");
   const [symbol, setSymbol] = useState<string>("BTCUSDT");
   const [timeframe, setTimeframe] = useState<string>("4h");
   const [stress, setStress] = useState<boolean>(false);
@@ -208,7 +208,11 @@ export default function TradingViewQuantPage() {
         return r.json();
       })
       .then((d: OverviewPayload) => {
-        if (!cancelled) setOverview(d);
+        if (!cancelled) {
+          setOverview(d);
+          const list = d?.config?.strategies ?? [];
+          setStrategy((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ""));
+        }
       })
       .catch((e) => {
         if (!cancelled) setErrorMsg(String(e));
@@ -220,6 +224,7 @@ export default function TradingViewQuantPage() {
 
   // Load chart data on control changes
   useEffect(() => {
+    if (!overview) return;
     let cancelled = false;
     setLoadingChart(true);
     setErrorMsg(null);
@@ -545,13 +550,7 @@ export default function TradingViewQuantPage() {
     { symbol: "SUIUSDT", tick_size: 0.0001, slippage_bps: 3.0 },
   ];
   const timeframes = overview?.config?.timeframes ?? ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h"];
-  const strategies = overview?.config?.strategies ?? [
-    { id: "force_index", name: "Force Index Divergence Reversal" },
-    { id: "pvo_macd", name: "PVO-MACD Strategy" },
-    { id: "vo_div", name: "VO Divergence Strategy" },
-    { id: "vo_macd", name: "VO-MACD Strategy" },
-    { id: "commodity_corr_p1", name: "Commodity Correlation Part 1 (S/R Breakout + 2x ATR, 1:3)" },
-  ];
+  const strategies = overview?.config?.strategies ?? [];
 
   const allStats = chartData?.summary?.all;
   const longStats = chartData?.summary?.long;
@@ -614,11 +613,15 @@ export default function TradingViewQuantPage() {
             value={strategy}
             onChange={(e) => handleSelectMarket({ strategy: e.target.value })}
           >
-            {strategies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
+            {strategies.length === 0 ? (
+              <option value="">Clean Slate — 0 Passing Strategies</option>
+            ) : (
+              strategies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))
+            )}
           </select>
 
           {/* Overlay toggles */}
@@ -700,8 +703,8 @@ export default function TradingViewQuantPage() {
             <Lock size={10} style={{ display: "inline", marginRight: 3 }} />
             HOLDOUT LOCKED
           </span>
-          <span className="tv-pill red" title="Strategies passing Stage 2 & Stage 3 out of 14 tested pairs">
-            SURVIVORS: {stage3SurvivorCount} / {overview?.funnel_rows?.length || 14}
+          <span className="tv-pill red" title="Strategies passing Stage 2 & Stage 3 out of tested pairs">
+            SURVIVORS: {stage3SurvivorCount} / {overview?.funnel_rows?.length ?? 0}
           </span>
           <button
             className={`tv-btn ${showWatchlist ? "primary" : ""}`}
@@ -881,7 +884,7 @@ export default function TradingViewQuantPage() {
               setTesterExpanded(false);
               setActiveTab("funnel");
             }}
-            title={`Research Funnel (${overview?.funnel_rows?.length || 40})`}
+            title={`Research Funnel (${overview?.funnel_rows?.length ?? 0})`}
           >
             <Filter size={16} />
           </button>
@@ -1008,7 +1011,7 @@ export default function TradingViewQuantPage() {
                     ["overview", "Overview"],
                     ["summary", "Performance Summary"],
                     ["trades", `List of Trades (${trades.length})`],
-                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 40})`],
+                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length ?? 0})`],
                     ["yearly", "Yearly & 1h Live Sim"],
                     ["data", "Data & Ledger"],
                   ] as [TabKey, string][]

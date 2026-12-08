@@ -207,7 +207,7 @@ export default function TradingChart({
         color: c.close >= c.open ? "rgba(8, 153, 129, 0.35)" : "rgba(242, 54, 69, 0.35)",
       }))
     );
-    ss.setData(showSma && (strategy === "force_index" || strategy.includes("Force Index")) ? sma50.map((p) => ({ time: p.time as Time, value: p.value })) : []);
+    ss.setData(showSma ? sma50.map((p) => ({ time: p.time as Time, value: p.value })) : []);
 
     if (showMarkers && candles.length > 0) {
       const minT = candles[0].time;
@@ -341,17 +341,9 @@ export default function TradingChart({
         </div>
         <div className="tv-legend-row mono">
           <span style={{ color: "#2962ff" }}>
-            {strategy === "force_index" || strategy.includes("Force Index")
-              ? "Force Index Div (50,13,5,3)"
-              : strategy === "vo_div" || strategy.includes("VO Divergence")
-              ? "VO Divergence (5,10,Pct,SR15)"
-              : strategy === "vo_macd" || strategy.includes("VO-MACD")
-              ? "VO-MACD (5,10 | 12,26,9)"
-              : strategy === "commodity_corr_p1" || strategy.includes("Commodity Correlation")
-              ? "S/R Breakout + 2x ATR (30, 0.5%, 1:3)"
-              : "PVO-MACD (12,26,9)"}
+            {strategy || "Clean Slate · 0 Passing Strategies"}
           </span>
-          {showSma && (strategy === "force_index" || strategy.includes("Force Index")) && hoverSma !== null && (
+          {showSma && hoverSma !== null && (
             <span style={{ color: "#7aa2ff" }}>SMA 50: {fmtPrice(hoverSma, tickSize)}</span>
           )}
           <span className="muted">Trades shown: {trades.length}</span>

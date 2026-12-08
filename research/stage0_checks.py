@@ -52,7 +52,7 @@ def run_lookahead_test(df: pd.DataFrame) -> dict:
     v = sub["volume"].to_numpy(dtype=np.float64)
 
     results = {}
-    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd", "commodity_corr_p1"]:
+    for strat_id in [s["id"] for s in get_config().get("strategies", [])]:
         # Full run signal sequence (evaluating both flat and in-pos perspectives)
         st_full = make_strategy(strat_id)
         full_sigs = [
@@ -75,11 +75,12 @@ def run_lookahead_test(df: pd.DataFrame) -> dict:
             if last_sig != full_sigs[t]:
                 mismatches += 1
 
-        # Verify pivot delay rule for divergence strategies: divergence only emitted on confirmation bar >= pivot_center + 3
+        # Verify pivot delay rule for divergence strategies: no signal emitted before pivot_left + pivot_right
         pivot_delay_ok = True
-        if strat_id in ("force_index", "vo_div"):
-            # Confirm no signal appears before pivot_left + pivot_right = 8
-            if any(s[0] is not None or s[3] or s[4] for s in full_sigs[:8]):
+        p_left = getattr(st_full, "pivot_left", 0)
+        p_right = getattr(st_full, "pivot_right", 0)
+        if p_right > 0:
+            if any(s[0] is not None or s[3] or s[4] for s in full_sigs[: (p_left + p_right)]):
                 pivot_delay_ok = False
 
         assert mismatches == 0, f"Stage 0(a) lookahead mismatch on {strat_id}: {mismatches}"
@@ -108,7 +109,7 @@ def run_fill_model_and_parity_test(df_sel: pd.DataFrame, funding_df: pd.DataFram
     fee = cfg["costs_and_sizing"]["taker_fee_per_side"]
 
     results = {}
-    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd", "commodity_corr_p1"]:
+    for strat_id in [s["id"] for s in cfg.get("strategies", [])]:
         # 1. Backtest runner
         m_bt, sim_bt = run_backtest_df(
             strat_id, "BTCUSDT", "1h", win, tick, slip_bps, fee, 10_000.0, 1.0, ft, fr

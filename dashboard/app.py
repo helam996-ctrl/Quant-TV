@@ -108,19 +108,18 @@ def get_data_audit():
 
 @app.get("/api/legacy-1h/{strategy_id}")
 def get_legacy_1h(strategy_id: str):
-    if strategy_id == "force_index":
-        base = ROOT_DIR / "backtests" / "force_index_1h"
-    elif strategy_id == "pvo_macd":
-        base = ROOT_DIR / "backtests" / "pvo_macd_1h"
-    elif strategy_id == "vo_div":
-        base = ROOT_DIR / "backtests" / "vo_div_1h"
-    elif strategy_id == "vo_macd":
-        base = ROOT_DIR / "backtests" / "vo_macd_1h"
-    elif strategy_id == "commodity_corr_p1":
-        base = ROOT_DIR / "backtests" / "commodity_corr_p1_1h"
-    else:
-        raise HTTPException(status_code=404, detail="Unknown strategy")
-
+    if strategy_id in ("", "none", "null"):
+        return JSONResponse(
+            {
+                "strategy": strategy_id,
+                "tv_1h": [],
+                "live_1m": [],
+                "yearly_aggregate": [],
+                "yearly_live_1m": [],
+                "yearly_tv_1h": [],
+            }
+        )
+    base = ROOT_DIR / "backtests" / f"{strategy_id}_1h"
     return JSONResponse(
         {
             "strategy": strategy_id,
@@ -183,7 +182,9 @@ def _compute_cached_chart_run(strategy: str, symbol: str, timeframe: str, stress
     asset_cfg = next((a for a in cfg["assets"] if a["symbol"] == symbol), None)
     if asset_cfg is None:
         raise HTTPException(status_code=404, detail=f"Unknown symbol: {symbol}")
-    if strategy not in {s["id"] for s in cfg["strategies"]}:
+    active_ids = {s["id"] for s in cfg.get("strategies", [])}
+    is_clean_slate = strategy in ("", "none", "null") and len(active_ids) == 0
+    if not is_clean_slate and strategy not in active_ids:
         raise HTTPException(status_code=404, detail=f"Unknown strategy: {strategy}")
     if timeframe not in cfg["timeframes"]:
         raise HTTPException(status_code=404, detail=f"Unknown timeframe: {timeframe}")
@@ -193,6 +194,42 @@ def _compute_cached_chart_run(strategy: str, symbol: str, timeframe: str, stress
     slip_mult = float(costs["stress_slippage_multiplier"] if stress else 1.0)
 
     df = load_guarded_market_data(symbol, timeframe, split="selection", allow_holdout=False, stage="DASHBOARD_CHART")
+
+    if is_clean_slate:
+        times_sec = ((df["open_time"] - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(dtype=np.int64)
+        opens = df["open"].to_numpy(dtype=np.float64)
+        highs = df["high"].to_numpy(dtype=np.float64)
+        lows = df["low"].to_numpy(dtype=np.float64)
+        closes = df["close"].to_numpy(dtype=np.float64)
+        vols = df["volume"].to_numpy(dtype=np.float64)
+        sma50 = df["close"].rolling(50).mean().to_numpy(dtype=np.float64)
+        bnh_pct = ((float(closes[-1]) - float(closes[0])) / float(closes[0])) * 100.0 if len(closes) else 0.0
+        bundle = {
+            "meta": {
+                "strategy": "",
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "stress": stress,
+                "tick_size": float(asset_cfg["tick_size"]),
+                "slippage_bps": float(asset_cfg["slippage_bps"]) * slip_mult,
+                "taker_fee_pct": round(fee * 100.0, 4),
+                "total_bars": len(times_sec),
+                "buy_and_hold_pct": round(bnh_pct, 2),
+                "exits_sl": 0,
+                "exits_tp": 0,
+                "exits_opp": 0,
+            },
+            "metrics": {"net_return_pct": 0.0, "max_drawdown_pct": 0.0, "max_drawdown_usd": 0.0},
+            "summary": {"all": _side_stats([], None), "long": _side_stats([], "Long"), "short": _side_stats([], "Short")},
+            "trades": [],
+            "equity": [{"time": int(times_sec[0]), "value": 10000.0}, {"time": int(times_sec[-1]), "value": 10000.0}] if len(times_sec) else [],
+            "_arrays": (times_sec, opens, highs, lows, closes, vols, sma50),
+        }
+        _CHART_CACHE[key] = bundle
+        while len(_CHART_CACHE) > MAX_CACHE:
+            _CHART_CACHE.popitem(last=False)
+        return bundle
+
     df_f = pq.read_table(ROOT_DIR / "data" / "binance" / symbol / f"{symbol}_funding.parquet").to_pandas()
     ft = ((df_f["funding_time"] - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(milliseconds=1)).to_numpy(dtype=np.int64)
     fr = df_f["funding_rate"].to_numpy(dtype=np.float64)
