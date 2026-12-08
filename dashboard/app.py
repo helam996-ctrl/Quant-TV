@@ -47,9 +47,12 @@ def _read_json(path: Path):
 
 
 def _read_csv_records(path: Path) -> list[dict]:
-    if not path.exists():
+    if not path.exists() or path.stat().st_size <= 4:
         return []
-    df = pd.read_csv(path)
+    try:
+        df = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return []
     return df.where(pd.notnull(df), None).to_dict(orient="records")
 
 
