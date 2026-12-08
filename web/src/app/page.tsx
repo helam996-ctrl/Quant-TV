@@ -550,6 +550,7 @@ export default function TradingViewQuantPage() {
     { id: "pvo_macd", name: "PVO-MACD Strategy" },
     { id: "vo_div", name: "VO Divergence Strategy" },
     { id: "vo_macd", name: "VO-MACD Strategy" },
+    { id: "commodity_corr_p1", name: "Commodity Correlation Part 1 (S/R Breakout + 2x ATR, 1:3)" },
   ];
 
   const allStats = chartData?.summary?.all;
@@ -880,7 +881,7 @@ export default function TradingViewQuantPage() {
               setTesterExpanded(false);
               setActiveTab("funnel");
             }}
-            title={`Research Funnel (${overview?.funnel_rows?.length || 32})`}
+            title={`Research Funnel (${overview?.funnel_rows?.length || 40})`}
           >
             <Filter size={16} />
           </button>
@@ -1007,7 +1008,7 @@ export default function TradingViewQuantPage() {
                     ["overview", "Overview"],
                     ["summary", "Performance Summary"],
                     ["trades", `List of Trades (${trades.length})`],
-                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 32})`],
+                    ["funnel", `Research Funnel (${overview?.funnel_rows?.length || 40})`],
                     ["yearly", "Yearly & 1h Live Sim"],
                     ["data", "Data & Ledger"],
                   ] as [TabKey, string][]

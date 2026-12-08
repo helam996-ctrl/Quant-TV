@@ -347,6 +347,8 @@ export default function TradingChart({
               ? "VO Divergence (5,10,Pct,SR15)"
               : strategy === "vo_macd" || strategy.includes("VO-MACD")
               ? "VO-MACD (5,10 | 12,26,9)"
+              : strategy === "commodity_corr_p1" || strategy.includes("Commodity Correlation")
+              ? "S/R Breakout + 2x ATR (30, 0.5%, 1:3)"
               : "PVO-MACD (12,26,9)"}
           </span>
           {showSma && (strategy === "force_index" || strategy.includes("Force Index")) && hoverSma !== null && (

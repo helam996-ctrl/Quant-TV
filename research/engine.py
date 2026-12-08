@@ -743,6 +743,112 @@ class VOMACDStreamer:
         return sig
 
 
+class _PineRMA:
+    """Incremental SMA-seeded Wilder RMA matching Pine Script v5 ta.rma / ta.atr."""
+
+    def __init__(self, length: int) -> None:
+        self.length = length
+        self.alpha = 1.0 / length
+        self.one_m = 1.0 - self.alpha
+        self.seed_buf: list[float] = []
+        self.val = math.nan
+
+    def update(self, x: float) -> float:
+        if math.isnan(x):
+            return math.nan
+        if math.isnan(self.val):
+            self.seed_buf.append(x)
+            if len(self.seed_buf) == self.length:
+                self.val = sum(self.seed_buf) / self.length
+                self.seed_buf.clear()
+            return self.val
+        self.val = self.alpha * x + self.one_m * self.val
+        return self.val
+
+
+class CommodityCorrPart1Streamer:
+    """Exact Pine Script v5 'Commodity Correlation Part 1 (+ 2x ATR, 1:3 R:R)' applied per asset."""
+
+    def __init__(self) -> None:
+        self.sr_lookback = 30
+        self.min_touches = 2
+        self.touch_tol_pct = 0.50
+        self.atr_period = 14
+        self.atr_mult_sl = 2.0
+        self.rr_ratio = 3.0
+        self.reset()
+
+    def reset(self) -> None:
+        self.bar_idx = -1
+        self.prev_close: float | None = None
+        self.rma_tr = _PineRMA(self.atr_period)
+        self.prior_highs: deque[float] = deque(maxlen=self.sr_lookback)
+        self.prior_lows: deque[float] = deque(maxlen=self.sr_lookback)
+
+    def on_bar(
+        self,
+        open_px: float,
+        high_px: float,
+        low_px: float,
+        close_px: float,
+        volume: float,
+        position_side: int,
+    ) -> BarSignal:
+        self.bar_idx += 1
+
+        if self.prev_close is None:
+            tr = high_px - low_px
+        else:
+            tr = max(
+                high_px - low_px,
+                abs(high_px - self.prev_close),
+                abs(low_px - self.prev_close),
+            )
+        atr_val = self.rma_tr.update(tr)
+
+        sig = BarSignal(exit_active_on_entry_bar=True)
+
+        if (
+            self.prev_close is not None
+            and len(self.prior_highs) == self.sr_lookback
+            and not math.isnan(atr_val)
+            and atr_val > 0.0
+        ):
+            res = max(self.prior_highs)
+            sup = min(self.prior_lows)
+            height = res - sup
+            if height > 0.0:
+                if close_px > res and self.prev_close <= res and close_px > open_px:
+                    res_tol = res * (self.touch_tol_pct / 100.0)
+                    sup_tol = sup * (self.touch_tol_pct / 100.0)
+                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
+                    if res_touches >= self.min_touches:
+                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
+                        if sup_touches >= self.min_touches and position_side == 0:
+                            sl_dist = atr_val * self.atr_mult_sl
+                            tp_dist = sl_dist * self.rr_ratio
+                            sig.entry_side = "Long"
+                            sig.sl_price = close_px - sl_dist
+                            sig.tp_price = close_px + tp_dist
+                elif close_px < sup and self.prev_close >= sup and close_px < open_px:
+                    res_tol = res * (self.touch_tol_pct / 100.0)
+                    sup_tol = sup * (self.touch_tol_pct / 100.0)
+                    res_touches = sum(1 for h in self.prior_highs if abs(h - res) <= res_tol)
+                    if res_touches >= self.min_touches:
+                        sup_touches = sum(1 for l in self.prior_lows if abs(l - sup) <= sup_tol)
+                        if sup_touches >= self.min_touches and position_side == 0:
+                            sl_dist = atr_val * self.atr_mult_sl
+                            tp_dist = sl_dist * self.rr_ratio
+                            sig.entry_side = "Short"
+                            sig.sl_price = close_px + sl_dist
+                            sig.tp_price = close_px - tp_dist
+
+        self.prior_highs.append(high_px)
+        self.prior_lows.append(low_px)
+        self.prev_close = close_px
+        return sig
+
+
 def make_strategy(strategy_id: str) -> StrategyStreamer:
     """Factory for supported frozen strategies."""
     if strategy_id == "force_index":
@@ -753,6 +859,8 @@ def make_strategy(strategy_id: str) -> StrategyStreamer:
         return VODivergenceStreamer()
     if strategy_id == "vo_macd":
         return VOMACDStreamer()
+    if strategy_id == "commodity_corr_p1":
+        return CommodityCorrPart1Streamer()
     raise ValueError(f"Unknown strategy_id: {strategy_id}")
 
 

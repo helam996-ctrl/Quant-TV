@@ -31,3 +31,11 @@ vo_macd,45m,0.7969,0.0,139,0.2,-129432.6,-11800.03,0.8378,0.7276,21.0,False,True
 vo_macd,1h,0.8298,0.0,109,0.0,-123065.98,-11883.75,0.9471,0.7521,30.5,False,True,False,False,False,False,False,False
 vo_macd,2h,0.9471,0.3,56,0.4,-136133.95,-11311.62,1.0152,0.8925,87.5,False,False,False,False,False,False,False,False
 vo_macd,4h,1.0152,0.5,28,0.8,-121765.75,-11469.78,0.9471,0.9693,98.0,False,False,True,False,False,False,True,False
+commodity_corr_p1,1m,0.6101,0.0,8230,0.0,-116778.94,-11187.38,0.7772,0.4264,100.0,False,True,False,False,False,False,True,False
+commodity_corr_p1,5m,0.7772,0.0,1322,0.0,-126232.98,-12474.92,0.8054,0.6098,100.0,False,True,False,False,False,False,True,False
+commodity_corr_p1,15m,0.8054,0.0,318,0.0,-131050.33,-12836.77,0.8458,0.6652,75.0,False,True,False,False,False,False,False,False
+commodity_corr_p1,30m,0.8458,0.0,148,0.0,-140871.13,-14057.62,0.8982,0.7579,74.0,False,True,False,False,False,False,False,False
+commodity_corr_p1,45m,0.8982,0.2,77,0.0,-127925.95,-11859.69,0.9151,0.8625,91.5,False,False,False,False,False,False,False,False
+commodity_corr_p1,1h,0.9151,0.2,54,0.2,-115703.68,-11451.76,1.0149,0.8536,86.0,False,False,False,False,False,False,False,False
+commodity_corr_p1,2h,1.0149,0.6,8,0.8,-94409.64,-8591.51,0.9151,0.9684,97.0,False,False,True,False,False,False,True,False
+commodity_corr_p1,4h,0.8974,0.4,4,0.6,-117773.97,-11554.33,1.0149,0.8648,66.5,False,False,True,False,False,False,False,False

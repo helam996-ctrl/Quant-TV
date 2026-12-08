@@ -116,6 +116,8 @@ def get_legacy_1h(strategy_id: str):
         base = ROOT_DIR / "backtests" / "vo_div_1h"
     elif strategy_id == "vo_macd":
         base = ROOT_DIR / "backtests" / "vo_macd_1h"
+    elif strategy_id == "commodity_corr_p1":
+        base = ROOT_DIR / "backtests" / "commodity_corr_p1_1h"
     else:
         raise HTTPException(status_code=404, detail="Unknown strategy")
 

@@ -52,7 +52,7 @@ def run_lookahead_test(df: pd.DataFrame) -> dict:
     v = sub["volume"].to_numpy(dtype=np.float64)
 
     results = {}
-    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd"]:
+    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd", "commodity_corr_p1"]:
         # Full run signal sequence (evaluating both flat and in-pos perspectives)
         st_full = make_strategy(strat_id)
         full_sigs = [
@@ -108,7 +108,7 @@ def run_fill_model_and_parity_test(df_sel: pd.DataFrame, funding_df: pd.DataFram
     fee = cfg["costs_and_sizing"]["taker_fee_per_side"]
 
     results = {}
-    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd"]:
+    for strat_id in ["force_index", "pvo_macd", "vo_div", "vo_macd", "commodity_corr_p1"]:
         # 1. Backtest runner
         m_bt, sim_bt = run_backtest_df(
             strat_id, "BTCUSDT", "1h", win, tick, slip_bps, fee, 10_000.0, 1.0, ft, fr
