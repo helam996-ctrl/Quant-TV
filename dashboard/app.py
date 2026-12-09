@@ -249,6 +249,36 @@ def get_data_audit():
     return JSONResponse({"data_quality": dq, "funding": funding, "binance_manifest": manifest})
 
 
+@app.get("/api/options-results")
+def get_options_results():
+    opt_path = ROOT_DIR / "outputs" / "options_strategy_results.json"
+    data = _read_json(opt_path)
+    val = _read_json(ROOT_DIR / "validation_report.json")
+    val_summary = None
+    if isinstance(val, dict):
+        val_summary = {
+            "instruments_checked": val.get("instruments_checked"),
+            "rows_validated": val.get("rows_validated"),
+            "violations_per_check": val.get("violations_per_check"),
+            "spot_check_100_trades": {
+                k: v for k, v in (val.get("spot_check_100_trades") or {}).items() if k != "sample_preview_10"
+            },
+            "per_asset_trade_summary": val.get("per_asset_trade_summary"),
+        }
+    if not data:
+        return JSONResponse({"available": False, "validation": val_summary})
+    return JSONResponse({"available": True, **data, "validation": val_summary})
+
+
+@app.delete("/api/options-strategy")
+def delete_options_strategy():
+    opt_path = ROOT_DIR / "outputs" / "options_strategy_results.json"
+    if opt_path.exists():
+        opt_path.unlink()
+    log_ledger("DASHBOARD", "OPTIONS_STRATEGY_DELETED", {"id": "weekly_hedged_calendar_spread"})
+    return JSONResponse({"deleted": "weekly_hedged_calendar_spread", "available": False})
+
+
 @app.get("/api/legacy-1h/{strategy_id}")
 def get_legacy_1h(strategy_id: str):
     if strategy_id in ("", "none", "null"):

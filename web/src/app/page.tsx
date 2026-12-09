@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import TradingChart, { Candle, LiveOpenPosition, TradeItem } from "@/components/TradingChart";
 import EquityChart from "@/components/EquityChart";
+import OptionsPanel, { OptionsResultsPayload } from "@/components/OptionsPanel";
 
 interface AssetConfig {
   symbol: string;
@@ -216,6 +217,8 @@ export default function TradingViewQuantPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingStrat, setDeletingStrat] = useState<boolean>(false);
+  const [optionsData, setOptionsData] = useState<OptionsResultsPayload | null>(null);
+  const [terminalMode, setTerminalMode] = useState<"options" | "futures">("options");
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -226,19 +229,29 @@ export default function TradingViewQuantPage() {
   const centerColRef = useRef<HTMLDivElement | null>(null);
   const draggingSplit = useRef<boolean>(false);
 
-  // Load overview once
+  // Load overview & options results once
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/overview")
-      .then((r) => {
+    Promise.all([
+      fetch("/api/overview").then((r) => {
         if (!r.ok) throw new Error(`Overview HTTP ${r.status}`);
         return r.json();
-      })
-      .then((d: OverviewPayload) => {
+      }),
+      fetch("/api/options-results")
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(([d, opt]: [OverviewPayload, OptionsResultsPayload | null]) => {
         if (!cancelled) {
           setOverview(d);
           const list = d?.config?.strategies ?? [];
           setStrategy((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ""));
+          setOptionsData(opt);
+          if (opt?.available && list.length === 0) {
+            setTerminalMode("options");
+          } else if (!opt?.available) {
+            setTerminalMode("futures");
+          }
         }
       })
       .catch((e) => {
@@ -616,6 +629,14 @@ export default function TradingViewQuantPage() {
     [deletingStrat]
   );
 
+  const handleDeleteOptions = useCallback(async () => {
+    const res = await fetch("/api/options-strategy", { method: "DELETE" });
+    if (res.ok) {
+      const next = await fetch("/api/options-results").then((r) => (r.ok ? r.json() : null));
+      setOptionsData(next);
+    }
+  }, []);
+
   return (
     <div className="tv-shell">
       {/* Top TradingView Supercharts Toolbar */}
@@ -630,22 +651,41 @@ export default function TradingViewQuantPage() {
 
           <div className="tv-sep" />
 
-          {/* Symbol Dropdown */}
-          <select
-            aria-label="Symbol"
-            className="tv-select mono"
-            style={{ fontWeight: 700 }}
-            value={symbol}
-            onChange={(e) => handleSelectMarket({ symbol: e.target.value })}
-          >
-            {assets.map((a) => (
-              <option key={a.symbol} value={a.symbol}>
-                {a.symbol}.P
-              </option>
-            ))}
-          </select>
+          <div className="tv-group" style={{ gap: 2 }}>
+            <button
+              className={`tv-tf-btn ${terminalMode === "options" ? "active" : ""}`}
+              onClick={() => setTerminalMode("options")}
+            >
+              Options (Deribit)
+            </button>
+            <button
+              className={`tv-tf-btn ${terminalMode === "futures" ? "active" : ""}`}
+              onClick={() => setTerminalMode("futures")}
+            >
+              Perp Futures
+            </button>
+          </div>
 
-          <div className="tv-sep" />
+          {terminalMode === "futures" && (
+            <>
+              <div className="tv-sep" />
+
+              {/* Symbol Dropdown */}
+              <select
+                aria-label="Symbol"
+                className="tv-select mono"
+                style={{ fontWeight: 700 }}
+                value={symbol}
+                onChange={(e) => handleSelectMarket({ symbol: e.target.value })}
+              >
+                {assets.map((a) => (
+                  <option key={a.symbol} value={a.symbol}>
+                    {a.symbol}.P
+                  </option>
+                ))}
+              </select>
+
+              <div className="tv-sep" />
 
           {/* Timeframe Switcher */}
           <div className="tv-group" style={{ gap: 2 }}>
@@ -759,10 +799,13 @@ export default function TradingViewQuantPage() {
           >
             <Radio size={13} /> {liveSimActive ? "Exit Live Sim" : "Live Sim"}
           </button>
+            </>
+          )}
         </div>
 
         {/* Right Watchlist Button */}
-        <div className="tv-group">
+        {terminalMode === "futures" ? (
+          <div className="tv-group">
           <div className="tv-group" style={{ gap: 3 }}>
             <button
               className="tv-btn"
@@ -809,10 +852,20 @@ export default function TradingViewQuantPage() {
           >
             Watchlist
           </button>
-        </div>
+          </div>
+        ) : (
+          <div className="tv-group">
+            <span className="tv-pill green">DERIBIT 13.86M TRADES</span>
+            <span className="tv-pill amber">DVOL x 2 WEEKLY</span>
+          </div>
+        )}
       </header>
 
-      {/* Interactive Live Trading Simulation Replay Bar */}
+      {terminalMode === "options" && optionsData ? (
+        <OptionsPanel data={optionsData} onDeleteOptions={handleDeleteOptions} />
+      ) : (
+        <>
+          {/* Interactive Live Trading Simulation Replay Bar */}
       {liveSimActive && chartData && (
         <div
           style={{
@@ -2019,6 +2072,8 @@ export default function TradingViewQuantPage() {
           </aside>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }
