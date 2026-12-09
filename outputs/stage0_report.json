@@ -1,6 +1,6 @@
 {
   "stage_0a_lookahead": {
-    "supertrend_r1s1": {
+    "st_rsi_6040": {
       "bars_tested": 55,
       "signal_bars_checked": 40,
       "mismatches": 0,
@@ -9,8 +9,8 @@
     }
   },
   "stage_0b_0d_fill_and_live_parity": {
-    "supertrend_r1s1": {
-      "trades_verified": 222,
+    "st_rsi_6040": {
+      "trades_verified": 182,
       "same_bar_fills": 0,
       "fill_price_mismatches": 0,
       "live_sim_trade_diffs": 0,

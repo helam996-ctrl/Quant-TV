@@ -2,20 +2,19 @@
   "pipeline_version": "1.0.0",
   "strategies": [
     {
-      "id": "supertrend_r1s1",
-      "name": "Supertrend + R1/S1 Pivot Breakout (Aseem Singhal + 1.5% SL)",
+      "id": "st_rsi_6040",
+      "name": "Positional Supertrend + RSI 60/40 Breakout",
       "params": {
-        "atr_period": 7,
-        "factor": 3.0,
-        "pivot_tf": "D",
-        "entry_mode": "Close Price Stop",
-        "exit_mode": "Candle Close Crosses Supertrend",
-        "stop_loss_pct": 1.5,
-        "use_fixed_tp": false,
-        "rr_ratio": 2.0,
-        "cancel_bars": 2,
-        "use_eod": true,
-        "eod_session": "1515-1530"
+        "st_atr_len": 10,
+        "st_factor": 3.0,
+        "rsi_len": 14,
+        "rsi_bull_lvl": 60.0,
+        "rsi_bear_lvl": 40.0,
+        "segment_mode": "Both (F&O / Long & Short)",
+        "entry_mode": "Candle High/Low Stop",
+        "init_sl_mode": "Supertrend Line",
+        "swing_len": 10,
+        "cancel_bars": 3
       }
     }
   ],

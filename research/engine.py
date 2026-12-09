@@ -96,42 +96,45 @@ class _PineRMA:
 
 
 
-class SupertrendR1S1Streamer:
-    """Exact Pine Script v5 'Supertrend + R1/S1 Pivot Breakout (Aseem Singhal)'."""
+
+
+class StRsi6040Streamer:
+    """Exact Pine Script v5 'Positional Supertrend + RSI 60/40 Breakout'."""
 
     def __init__(self) -> None:
-        self.atr_period = 7
-        self.factor = 3.0
-        self.entry_mode = "Close Price Stop"
-        self.exit_mode = "Candle Close Crosses Supertrend"
-        self.use_fixed_tp = False
-        self.rr_ratio = 2.0
-        self.stop_loss_pct = 0.015
-        self.cancel_bars = 2
-        self.use_eod = True
+        self.st_atr_len = 10
+        self.st_factor = 3.0
+        self.rsi_len = 14
+        self.rsi_bull_lvl = 60.0
+        self.rsi_bear_lvl = 40.0
+        self.entry_mode = "Candle High/Low Stop"
+        self.init_sl_mode = "Supertrend Line"
+        self.swing_len = 10
+        self.cancel_bars = 3
         self.reset()
 
     def reset(self) -> None:
         self.bar_idx = -1
-        self.open_time_ms = 0
         self.tick_size = 0.0
         self.prev_close: float | None = None
-        self.rma_tr = _PineRMA(self.atr_period)
+        self.rma_tr = _PineRMA(self.st_atr_len)
         self.prev_upper = math.nan
         self.prev_lower = math.nan
         self.prev_supertrend = math.nan
         self.direction = 1
+        self.st_ready = False
+        self.prev_st_bull = False
+        self.prev_st_bear = False
 
-        self.cur_day: int | None = None
-        self.cur_d_high = 0.0
-        self.cur_d_low = 0.0
-        self.cur_d_close = 0.0
-        self.prev_d_high: float | None = None
-        self.prev_d_low: float | None = None
-        self.prev_d_close: float | None = None
+        self.rma_up = _PineRMA(self.rsi_len)
+        self.rma_down = _PineRMA(self.rsi_len)
+        self.prev_rsi = math.nan
+
+        self.lows_win: deque[float] = deque(maxlen=self.swing_len)
+        self.highs_win: deque[float] = deque(maxlen=self.swing_len)
+        self.active_sl: float | None = None
 
     def set_bar_context(self, open_time_ms: int, tick_size: float = 0.0) -> None:
-        self.open_time_ms = open_time_ms
         self.tick_size = tick_size
 
     def on_bar(
@@ -144,27 +147,8 @@ class SupertrendR1S1Streamer:
         position_side: int,
     ) -> BarSignal:
         self.bar_idx += 1
-
-        day_id = self.open_time_ms // 86_400_000
-        if self.cur_day is None:
-            self.cur_day = day_id
-            self.cur_d_high = high_px
-            self.cur_d_low = low_px
-            self.cur_d_close = close_px
-        elif day_id != self.cur_day:
-            self.prev_d_high = self.cur_d_high
-            self.prev_d_low = self.cur_d_low
-            self.prev_d_close = self.cur_d_close
-            self.cur_day = day_id
-            self.cur_d_high = high_px
-            self.cur_d_low = low_px
-            self.cur_d_close = close_px
-        else:
-            if high_px > self.cur_d_high:
-                self.cur_d_high = high_px
-            if low_px < self.cur_d_low:
-                self.cur_d_low = low_px
-            self.cur_d_close = close_px
+        self.lows_win.append(low_px)
+        self.highs_win.append(high_px)
 
         if self.prev_close is None:
             tr = high_px - low_px
@@ -175,11 +159,12 @@ class SupertrendR1S1Streamer:
                 abs(low_px - self.prev_close),
             )
         atr_val = self.rma_tr.update(tr)
+
         supertrend = math.nan
         if not math.isnan(atr_val):
             hl2 = 0.5 * (high_px + low_px)
-            basic_upper = hl2 + self.factor * atr_val
-            basic_lower = hl2 - self.factor * atr_val
+            basic_upper = hl2 + self.st_factor * atr_val
+            basic_lower = hl2 - self.st_factor * atr_val
             if math.isnan(self.prev_upper):
                 final_upper = basic_upper
                 final_lower = basic_lower
@@ -203,71 +188,81 @@ class SupertrendR1S1Streamer:
             self.prev_upper = final_upper
             self.prev_lower = final_lower
             self.prev_supertrend = supertrend
+            self.st_ready = True
+
+        rsi_val = math.nan
+        if self.prev_close is not None:
+            chg = close_px - self.prev_close
+            avg_up = self.rma_up.update(chg if chg > 0.0 else 0.0)
+            avg_down = self.rma_down.update(-chg if chg < 0.0 else 0.0)
+            if not math.isnan(avg_up) and not math.isnan(avg_down):
+                if avg_down == 0.0:
+                    rsi_val = 100.0
+                elif avg_up == 0.0:
+                    rsi_val = 0.0
+                else:
+                    rsi_val = 100.0 - (100.0 / (1.0 + avg_up / avg_down))
 
         self.prev_close = close_px
-
-        sec_in_day = (self.open_time_ms // 1000) % 86400
-        hm = (sec_in_day // 3600) * 100 + ((sec_in_day % 3600) // 60)
-        in_eod = self.use_eod and (1515 <= hm < 1530)
+        st_bull = self.st_ready and (self.direction < 0)
+        st_bear = self.st_ready and (self.direction > 0)
 
         sig = BarSignal(exit_active_on_entry_bar=True)
 
-        if (
-            self.prev_d_high is not None
-            and self.prev_d_low is not None
-            and self.prev_d_close is not None
-            and not math.isnan(supertrend)
-        ):
-            pivot = (self.prev_d_high + self.prev_d_low + self.prev_d_close) / 3.0
-            r1 = 2.0 * pivot - self.prev_d_low
-            s1 = 2.0 * pivot - self.prev_d_high
+        if self.st_ready and not math.isnan(rsi_val) and not math.isnan(self.prev_rsi):
+            rsi_cross_up = (self.prev_rsi <= self.rsi_bull_lvl) and (rsi_val > self.rsi_bull_lvl)
+            rsi_cross_down = (self.prev_rsi >= self.rsi_bear_lvl) and (rsi_val < self.rsi_bear_lvl)
+            st_flip_bull = st_bull and (not self.prev_st_bull)
+            st_flip_bear = st_bear and (not self.prev_st_bear)
 
-            st_bull = self.direction < 0
-            st_bear = self.direction > 0
-            is_bull_candle = (close_px > open_px) and (close_px > r1)
-            is_bear_candle = (close_px < open_px) and (close_px < s1)
+            bull_sig = st_bull and (rsi_val > self.rsi_bull_lvl) and (rsi_cross_up or st_flip_bull) and (close_px > open_px)
+            bear_sig = st_bear and (rsi_val < self.rsi_bear_lvl) and (rsi_cross_down or st_flip_bear) and (close_px < open_px)
 
-            long_cond = (close_px > r1) and st_bull and is_bull_candle and (not in_eod) and (position_side == 0)
-            short_cond = (close_px < s1) and st_bear and is_bear_candle and (not in_eod) and (position_side == 0)
-
-            if long_cond:
-                trig = (close_px if self.entry_mode == "Close Price Stop" else high_px) + self.tick_size
-                if (trig - supertrend) > 0.0:
+            if position_side == 0:
+                if bull_sig:
+                    sl_cand = supertrend if self.init_sl_mode == "Supertrend Line" else min(self.lows_win)
+                    sl_px = max(EPS, min(sl_cand, low_px) - self.tick_size)
+                    self.active_sl = sl_px
                     sig.entry_side = "Long"
-                    sig.entry_stop_price = trig
-                    sig.sl_price = trig * (1.0 - self.stop_loss_pct)
+                    sig.entry_stop_price = high_px + self.tick_size
+                    sig.sl_price = sl_px
                     sig.entry_cancel_bars = self.cancel_bars
-            elif short_cond:
-                trig = max(EPS, (close_px if self.entry_mode == "Close Price Stop" else low_px) - self.tick_size)
-                if (supertrend - trig) > 0.0:
+                elif bear_sig:
+                    sl_cand = supertrend if self.init_sl_mode == "Supertrend Line" else max(self.highs_win)
+                    sl_px = max(sl_cand, high_px) + self.tick_size
+                    self.active_sl = sl_px
                     sig.entry_side = "Short"
-                    sig.entry_stop_price = trig
-                    sig.sl_price = trig * (1.0 + self.stop_loss_pct)
+                    sig.entry_stop_price = max(EPS, low_px - self.tick_size)
+                    sig.sl_price = sl_px
                     sig.entry_cancel_bars = self.cancel_bars
-
-            if position_side > 0 and (close_px < supertrend or st_bear):
-                sig.opp_close_long = True
-                sig.close_reason = "Close Below Supertrend"
-            elif position_side < 0 and (close_px > supertrend or st_bull):
-                sig.opp_close_short = True
-                sig.close_reason = "Close Above Supertrend"
-
-        if in_eod:
-            sig.cancel_pending = True
-            sig.entry_side = None
-            if position_side > 0:
-                sig.opp_close_long = True
-                sig.close_reason = "3:15 PM Intraday Exit"
+            elif position_side > 0:
+                if self.active_sl is None or (st_bull and supertrend > self.active_sl):
+                    if st_bull:
+                        self.active_sl = supertrend
+                if close_px < supertrend or st_bear:
+                    sig.opp_close_long = True
+                    sig.close_reason = "Close Below Supertrend"
+                else:
+                    sig.sl_price = self.active_sl
             elif position_side < 0:
-                sig.opp_close_short = True
-                sig.close_reason = "3:15 PM Intraday Exit"
+                if self.active_sl is None or (st_bear and supertrend < self.active_sl):
+                    if st_bear:
+                        self.active_sl = supertrend
+                if close_px > supertrend or st_bull:
+                    sig.opp_close_short = True
+                    sig.close_reason = "Close Above Supertrend"
+                else:
+                    sig.sl_price = self.active_sl
 
+        self.prev_rsi = rsi_val
+        self.prev_st_bull = st_bull
+        self.prev_st_bear = st_bear
         return sig
 
 
 def make_strategy(strategy_id: str) -> StrategyStreamer:
-    if strategy_id == "supertrend_r1s1":
-        return SupertrendR1S1Streamer()
+    if strategy_id == "st_rsi_6040":
+        return StRsi6040Streamer()
     raise ValueError(repr(strategy_id))
 
 
@@ -554,12 +549,16 @@ class LiveSimulator:
                     max(1, sig.entry_cancel_bars),
                 )
         elif self.pos_side == 1:
+            if sig.sl_price is not None:
+                self.active_sl = sig.sl_price if self.active_sl is None else max(self.active_sl, sig.sl_price)
             if sig.opp_close_long:
                 self.queued_close_reason = sig.close_reason or "Opposite Bearish Signal"
                 self.exit_orders_active = False
             else:
                 self.exit_orders_active = True
         elif self.pos_side == -1:
+            if sig.sl_price is not None:
+                self.active_sl = sig.sl_price if self.active_sl is None else min(self.active_sl, sig.sl_price)
             if sig.opp_close_short:
                 self.queued_close_reason = sig.close_reason or "Opposite Bullish Signal"
                 self.exit_orders_active = False
