@@ -28,6 +28,7 @@ import {
 import TradingChart, { Candle, LiveOpenPosition, TradeItem } from "@/components/TradingChart";
 import EquityChart from "@/components/EquityChart";
 import OptionsPanel, { OptionsResultsPayload } from "@/components/OptionsPanel";
+import MultiTimeOptionsPanel, { MultiTimeResultsPayload } from "@/components/MultiTimeOptionsPanel";
 
 interface AssetConfig {
   symbol: string;
@@ -218,7 +219,8 @@ export default function TradingViewQuantPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingStrat, setDeletingStrat] = useState<boolean>(false);
   const [optionsData, setOptionsData] = useState<OptionsResultsPayload | null>(null);
-  const [terminalMode, setTerminalMode] = useState<"options" | "futures">("options");
+  const [multiTimeData, setMultiTimeData] = useState<MultiTimeResultsPayload | null>(null);
+  const [terminalMode, setTerminalMode] = useState<"multi_time" | "options" | "futures">("multi_time");
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -240,16 +242,22 @@ export default function TradingViewQuantPage() {
       fetch("/api/options-results")
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch("/api/multi-time-options")
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([d, opt]: [OverviewPayload, OptionsResultsPayload | null]) => {
+      .then(([d, opt, mt]: [OverviewPayload, OptionsResultsPayload | null, MultiTimeResultsPayload | null]) => {
         if (!cancelled) {
           setOverview(d);
           const list = d?.config?.strategies ?? [];
           setStrategy((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ""));
           setOptionsData(opt);
-          if (opt?.available && list.length === 0) {
+          setMultiTimeData(mt);
+          if (mt?.available) {
+            setTerminalMode("multi_time");
+          } else if (opt?.available) {
             setTerminalMode("options");
-          } else if (!opt?.available) {
+          } else {
             setTerminalMode("futures");
           }
         }
@@ -637,6 +645,14 @@ export default function TradingViewQuantPage() {
     }
   }, []);
 
+  const handleDeleteMultiTime = useCallback(async () => {
+    const res = await fetch("/api/multi-time-options", { method: "DELETE" });
+    if (res.ok) {
+      const next = await fetch("/api/multi-time-options").then((r) => (r.ok ? r.json() : null));
+      setMultiTimeData(next);
+    }
+  }, []);
+
   return (
     <div className="tv-shell">
       {/* Top TradingView Supercharts Toolbar */}
@@ -653,10 +669,16 @@ export default function TradingViewQuantPage() {
 
           <div className="tv-group" style={{ gap: 2 }}>
             <button
+              className={`tv-tf-btn ${terminalMode === "multi_time" ? "active" : ""}`}
+              onClick={() => setTerminalMode("multi_time")}
+            >
+              Multi-Time Options
+            </button>
+            <button
               className={`tv-tf-btn ${terminalMode === "options" ? "active" : ""}`}
               onClick={() => setTerminalMode("options")}
             >
-              Options (Deribit)
+              Weekly Calendar Options
             </button>
             <button
               className={`tv-tf-btn ${terminalMode === "futures" ? "active" : ""}`}
@@ -856,12 +878,16 @@ export default function TradingViewQuantPage() {
         ) : (
           <div className="tv-group">
             <span className="tv-pill green">DERIBIT 13.86M TRADES</span>
-            <span className="tv-pill amber">DVOL x 2 WEEKLY</span>
+            <span className="tv-pill amber">
+              {terminalMode === "multi_time" ? "4 UTC TRANCHES | 5M MARK" : "DVOL x 2 WEEKLY"}
+            </span>
           </div>
         )}
       </header>
 
-      {terminalMode === "options" && optionsData ? (
+      {terminalMode === "multi_time" && multiTimeData ? (
+        <MultiTimeOptionsPanel data={multiTimeData} onDelete={handleDeleteMultiTime} />
+      ) : terminalMode === "options" && optionsData ? (
         <OptionsPanel data={optionsData} onDeleteOptions={handleDeleteOptions} />
       ) : (
         <>

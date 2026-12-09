@@ -279,6 +279,24 @@ def delete_options_strategy():
     return JSONResponse({"deleted": "weekly_hedged_calendar_spread", "available": False})
 
 
+@app.get("/api/multi-time-options")
+def get_multi_time_options():
+    opt_path = ROOT_DIR / "outputs" / "multi_time_options_results.json"
+    data = _read_json(opt_path)
+    if not data:
+        return JSONResponse({"available": False})
+    return JSONResponse({"available": True, **data})
+
+
+@app.delete("/api/multi-time-options")
+def delete_multi_time_options():
+    opt_path = ROOT_DIR / "outputs" / "multi_time_options_results.json"
+    if opt_path.exists():
+        opt_path.unlink()
+    log_ledger("DASHBOARD", "MULTI_TIME_OPTIONS_DELETED", {"id": "multi_time_options"})
+    return JSONResponse({"deleted": "multi_time_options", "available": False})
+
+
 @app.get("/api/legacy-1h/{strategy_id}")
 def get_legacy_1h(strategy_id: str):
     if strategy_id in ("", "none", "null"):
