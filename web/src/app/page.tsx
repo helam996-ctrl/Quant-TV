@@ -29,6 +29,7 @@ import TradingChart, { Candle, LiveOpenPosition, TradeItem } from "@/components/
 import EquityChart from "@/components/EquityChart";
 import OptionsPanel, { OptionsResultsPayload } from "@/components/OptionsPanel";
 import MultiTimeOptionsPanel, { MultiTimeResultsPayload } from "@/components/MultiTimeOptionsPanel";
+import SupertrendOptionsPanel, { SupertrendOptionsPayload } from "@/components/SupertrendOptionsPanel";
 
 interface AssetConfig {
   symbol: string;
@@ -220,7 +221,8 @@ export default function TradingViewQuantPage() {
   const [deletingStrat, setDeletingStrat] = useState<boolean>(false);
   const [optionsData, setOptionsData] = useState<OptionsResultsPayload | null>(null);
   const [multiTimeData, setMultiTimeData] = useState<MultiTimeResultsPayload | null>(null);
-  const [terminalMode, setTerminalMode] = useState<"multi_time" | "options" | "futures">("multi_time");
+  const [supertrendOptData, setSupertrendOptData] = useState<SupertrendOptionsPayload | null>(null);
+  const [terminalMode, setTerminalMode] = useState<"supertrend_opt" | "multi_time" | "options" | "futures">("supertrend_opt");
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -245,15 +247,21 @@ export default function TradingViewQuantPage() {
       fetch("/api/multi-time-options")
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch("/api/supertrend-options")
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([d, opt, mt]: [OverviewPayload, OptionsResultsPayload | null, MultiTimeResultsPayload | null]) => {
+      .then(([d, opt, mt, st]: [OverviewPayload, OptionsResultsPayload | null, MultiTimeResultsPayload | null, SupertrendOptionsPayload | null]) => {
         if (!cancelled) {
           setOverview(d);
           const list = d?.config?.strategies ?? [];
           setStrategy((cur) => (list.some((s) => s.id === cur) ? cur : list[0]?.id ?? ""));
           setOptionsData(opt);
           setMultiTimeData(mt);
-          if (mt?.available) {
+          setSupertrendOptData(st);
+          if (st?.available) {
+            setTerminalMode("supertrend_opt");
+          } else if (mt?.available) {
             setTerminalMode("multi_time");
           } else if (opt?.available) {
             setTerminalMode("options");
@@ -653,6 +661,14 @@ export default function TradingViewQuantPage() {
     }
   }, []);
 
+  const handleDeleteSupertrendOpt = useCallback(async () => {
+    const res = await fetch("/api/supertrend-options", { method: "DELETE" });
+    if (res.ok) {
+      const next = await fetch("/api/supertrend-options").then((r) => (r.ok ? r.json() : null));
+      setSupertrendOptData(next);
+    }
+  }, []);
+
   return (
     <div className="tv-shell">
       {/* Top TradingView Supercharts Toolbar */}
@@ -669,6 +685,12 @@ export default function TradingViewQuantPage() {
 
           <div className="tv-group" style={{ gap: 2 }}>
             <button
+              className={`tv-tf-btn ${terminalMode === "supertrend_opt" ? "active" : ""}`}
+              onClick={() => setTerminalMode("supertrend_opt")}
+            >
+              Supertrend Options
+            </button>
+            <button
               className={`tv-tf-btn ${terminalMode === "multi_time" ? "active" : ""}`}
               onClick={() => setTerminalMode("multi_time")}
             >
@@ -678,7 +700,7 @@ export default function TradingViewQuantPage() {
               className={`tv-tf-btn ${terminalMode === "options" ? "active" : ""}`}
               onClick={() => setTerminalMode("options")}
             >
-              Weekly Calendar Options
+              Weekly Calendar
             </button>
             <button
               className={`tv-tf-btn ${terminalMode === "futures" ? "active" : ""}`}
@@ -879,13 +901,19 @@ export default function TradingViewQuantPage() {
           <div className="tv-group">
             <span className="tv-pill green">DERIBIT 13.86M TRADES</span>
             <span className="tv-pill amber">
-              {terminalMode === "multi_time" ? "4 UTC TRANCHES | 5M MARK" : "DVOL x 2 WEEKLY"}
+              {terminalMode === "supertrend_opt"
+                ? "ST(10,3) ATM FLIP"
+                : terminalMode === "multi_time"
+                ? "4 UTC TRANCHES | 5M MARK"
+                : "DVOL x 2 WEEKLY"}
             </span>
           </div>
         )}
       </header>
 
-      {terminalMode === "multi_time" && multiTimeData ? (
+      {terminalMode === "supertrend_opt" && supertrendOptData ? (
+        <SupertrendOptionsPanel data={supertrendOptData} onDelete={handleDeleteSupertrendOpt} />
+      ) : terminalMode === "multi_time" && multiTimeData ? (
         <MultiTimeOptionsPanel data={multiTimeData} onDelete={handleDeleteMultiTime} />
       ) : terminalMode === "options" && optionsData ? (
         <OptionsPanel data={optionsData} onDeleteOptions={handleDeleteOptions} />
