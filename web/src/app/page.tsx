@@ -30,6 +30,7 @@ import EquityChart from "@/components/EquityChart";
 import OptionsPanel, { OptionsResultsPayload } from "@/components/OptionsPanel";
 import MultiTimeOptionsPanel, { MultiTimeResultsPayload } from "@/components/MultiTimeOptionsPanel";
 import SupertrendOptionsPanel, { SupertrendOptionsPayload } from "@/components/SupertrendOptionsPanel";
+import QuantStudioPanel from "@/components/QuantStudioPanel";
 
 interface AssetConfig {
   symbol: string;
@@ -222,7 +223,7 @@ export default function TradingViewQuantPage() {
   const [optionsData, setOptionsData] = useState<OptionsResultsPayload | null>(null);
   const [multiTimeData, setMultiTimeData] = useState<MultiTimeResultsPayload | null>(null);
   const [supertrendOptData, setSupertrendOptData] = useState<SupertrendOptionsPayload | null>(null);
-  const [terminalMode, setTerminalMode] = useState<"supertrend_opt" | "multi_time" | "options" | "futures">("supertrend_opt");
+  const [terminalMode, setTerminalMode] = useState<"studio" | "supertrend_opt" | "multi_time" | "options" | "futures">("supertrend_opt");
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -685,6 +686,12 @@ export default function TradingViewQuantPage() {
 
           <div className="tv-group" style={{ gap: 2 }}>
             <button
+              className={`tv-tf-btn ${terminalMode === "studio" ? "active" : ""}`}
+              onClick={() => setTerminalMode("studio")}
+            >
+              Strategy Studio
+            </button>
+            <button
               className={`tv-tf-btn ${terminalMode === "supertrend_opt" ? "active" : ""}`}
               onClick={() => setTerminalMode("supertrend_opt")}
             >
@@ -901,7 +908,9 @@ export default function TradingViewQuantPage() {
           <div className="tv-group">
             <span className="tv-pill green">DERIBIT 13.86M TRADES</span>
             <span className="tv-pill amber">
-              {terminalMode === "supertrend_opt"
+              {terminalMode === "studio"
+                ? "PYTHON STUDIO"
+                : terminalMode === "supertrend_opt"
                 ? "ST(10,3) ATM FLIP"
                 : terminalMode === "multi_time"
                 ? "4 UTC TRANCHES | 5M MARK"
@@ -911,7 +920,9 @@ export default function TradingViewQuantPage() {
         )}
       </header>
 
-      {terminalMode === "supertrend_opt" && supertrendOptData ? (
+      {terminalMode === "studio" ? (
+        <QuantStudioPanel />
+      ) : terminalMode === "supertrend_opt" && supertrendOptData ? (
         <SupertrendOptionsPanel data={supertrendOptData} onDelete={handleDeleteSupertrendOpt} />
       ) : terminalMode === "multi_time" && multiTimeData ? (
         <MultiTimeOptionsPanel data={multiTimeData} onDelete={handleDeleteMultiTime} />

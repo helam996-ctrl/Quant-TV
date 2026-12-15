@@ -9,10 +9,11 @@ import math
 from pathlib import Path
 import sys
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+import traceback
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -24,14 +25,35 @@ WEB_OUT_DIR = ROOT_DIR / "web" / "out"
 sys.path.insert(0, str(ROOT_DIR))
 from research.engine import run_backtest_df  # noqa: E402
 from research.guard import get_config, load_guarded_market_data, log_ledger  # noqa: E402
+from quant_studio.routes import studio_router  # noqa: E402
 
 app = FastAPI(title="Quant Research Terminal API", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(status_code=500, content={"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()})
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "quant-studio", "url": "http://127.0.0.1:8500"}
+
+
+@app.get("/data/health")
+def root_data_health():
+    from quant_studio.data_loader import get_data_health
+    return get_data_health()
+
+
+app.include_router(studio_router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if (WEB_OUT_DIR / "_next").exists():
     app.mount("/_next", StaticFiles(directory=WEB_OUT_DIR / "_next"), name="next_assets")
