@@ -1,7 +1,64 @@
-# Large raw & resampled market data parquets
+# ==========================================
+# Secrets, Credentials & Environment Files
+# ==========================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.jks
+secrets/
+secrets.*
+credentials/
+credentials.*
+*.token
+token.json
+*.secret
+
+# ==========================================
+# Large Market Data, Databases & Run Artifacts
+# ==========================================
 data/
-# Python bytecode
-__pycache__/
-*.pyc
-.pytest_cache/
+runs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
 outputs/stage12_cache/
+outputs/strategy_cache/
+
+# ==========================================
+# Dependencies & Build Outputs
+# ==========================================
+node_modules/
+frontend/node_modules/
+web/node_modules/
+frontend/dist/
+dist/
+web/.next/
+web/out/
+.next/
+out/
+
+# ==========================================
+# Python / Tooling Caches & Screenshots
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+tests/ui/shots/
+.DS_Store
+Thumbs.db

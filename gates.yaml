@@ -1,0 +1,31 @@
+# Frozen pre-registered validation gates for QuantTV v2 (never tuned after selection)
+data_splits:
+  selection_start: "2019-01-01"
+  selection_end: "2023-12-31"
+  holdout_start: "2024-01-01"
+  holdout_end: "2025-12-31"
+  reference_start: "2026-01-01"
+  reference_end: "2026-12-31"
+
+perp_gates:
+  G1_cell_pf_min: 1.10
+  G1_min_trades_conclusive: 30
+  G2_adjacent_tf_min_cluster: 2
+  G3_asset_pass_rate_min: 0.70
+  G3_binomial_alpha: 0.05
+  G4_pooled_min_trades: 100
+  G5_positive_years_min_ratio: 0.60
+  G5_require_ex_top5_positive: true
+  G6_stress_pf_min: 1.00
+  G6_mc_p95_dd_max_mult: 1.50
+  G7_random_sims_count: 200
+  G7_random_percentile_min: 95.0
+  mc_shuffles_count: 1000
+  tv_parity_min_match_pct: 95.0
+
+options_gates:
+  G1_cell_pf_min: 1.10
+  G1_min_trades_conclusive: 30
+  G5_require_ex_top5_positive: true
+  G5_require_both_halves_positive: true
+  G6_stress_pf_min: 1.00

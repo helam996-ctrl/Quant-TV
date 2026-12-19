@@ -1,0 +1,95 @@
+version: "1.0.0"
+name: "BTC Directional Market Regimes"
+reference_asset: "BTCUSDT"
+default_start: "2019-12-30"
+default_end: "latest"
+timeframes:
+  - "1m"
+  - "5m"
+  - "15m"
+  - "30m"
+  - "45m"
+  - "1h"
+  - "2h"
+  - "4h"
+directions:
+  - "BULL"
+  - "BEAR"
+  - "SIDEWAYS"
+  - "CHOPPY"
+regimes:
+  - id: 1
+    start: "2019-12-30"
+    end: "2020-12-11"
+    direction: "SIDEWAYS"
+    label: "Sideways market"
+  - id: 2
+    start: "2020-12-11"
+    end: "2021-05-10"
+    direction: "BULL"
+    label: "Bull run"
+  - id: 3
+    start: "2021-05-10"
+    end: "2021-07-23"
+    direction: "BEAR"
+    label: "Bear run (Bull down run)"
+  - id: 4
+    start: "2021-07-23"
+    end: "2021-11-12"
+    direction: "BULL"
+    label: "Bull run"
+  - id: 5
+    start: "2021-11-12"
+    end: "2022-06-18"
+    direction: "BEAR"
+    label: "Bear run (very low point)"
+  - id: 6
+    start: "2022-06-18"
+    end: "2023-06-03"
+    direction: "SIDEWAYS"
+    label: "Sideways"
+  - id: 7
+    start: "2023-06-23"
+    end: "2023-10-21"
+    direction: "BULL"
+    label: "Slightly Bull run"
+  - id: 8
+    start: "2023-10-21"
+    end: "2024-03-15"
+    direction: "BULL"
+    label: "Bull run"
+  - id: 9
+    start: "2024-03-15"
+    end: "2024-09-06"
+    direction: "CHOPPY"
+    label: "Choppy market"
+  - id: 10
+    start: "2024-09-06"
+    end: "2025-01-21"
+    direction: "BULL"
+    label: "Bull run"
+  - id: 11
+    start: "2025-01-21"
+    end: "2025-04-09"
+    direction: "BEAR"
+    label: "Market down (Bear run)"
+  - id: 12
+    start: "2025-04-09"
+    end: "2025-10-06"
+    direction: "BULL"
+    label: "Bull run"
+  - id: 13
+    start: "2025-10-06"
+    end: "2026-08-16"
+    direction: "BEAR"
+    label: "Bear run (sell off)"
+  - id: 14
+    start: "2026-08-16"
+    end: "2026-10-01"
+    direction: "BULL"
+    label: "Small Bull run"
+  - id: 15
+    start: "2026-10-01"
+    end: "2026-12-18"
+    direction: "BEAR"
+    label: "Massive sell off (Bear run)"

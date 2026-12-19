@@ -16,6 +16,26 @@
         "swing_len": 10,
         "cancel_bars": 3
       }
+    },
+    {
+      "id": "sr_bear_breakout",
+      "name": "Bearish S&R Range Breakdown (Short Only, 1:1 & 1:2 Dual TP)",
+      "params": {
+        "direction": "Short Only",
+        "primary_timeframes": ["15m", "30m"],
+        "indicators": "None (Pure Price Action)",
+        "pivot_left": 3,
+        "pivot_right": 3,
+        "lookback_bars": 80,
+        "min_swing_highs": 2,
+        "min_swing_lows": 2,
+        "sl_range_pct": 0.60,
+        "tp1_rr": 1.0,
+        "tp2_rr": 2.0,
+        "tp1_fraction": 0.50,
+        "pyramiding": 0,
+        "capital_allocation_pct": 100.0
+      }
     }
   ],
   "asset_selection_rule": {

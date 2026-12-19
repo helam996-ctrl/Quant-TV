@@ -252,12 +252,15 @@ export default function TradingChart({
 
     if (!selectedTrade && candles.length > 0) {
       const len = candles.length;
-      const windowBars = isLiveSim ? 180 : 320;
-      const fromIdx = Math.max(0, len - windowBars);
-      chart.timeScale().setVisibleRange({
-        from: candles[fromIdx].time as Time,
-        to: candles[len - 1].time as Time,
-      });
+      if (isLiveSim) {
+        const fromIdx = Math.max(0, len - 180);
+        chart.timeScale().setVisibleRange({
+          from: candles[fromIdx].time as Time,
+          to: candles[len - 1].time as Time,
+        });
+      } else {
+        chart.timeScale().fitContent();
+      }
     }
   }, [candles, sma50, trades, liveOpenPosition, isLiveSim, showMarkers, showSma, strategy, tickSize, selectedTrade]);
 

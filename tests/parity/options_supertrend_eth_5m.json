@@ -1,0 +1,53 @@
+{
+  "strategy": {
+    "id": "supertrend_options",
+    "name": "Supertrend (10,3) Intraday ATM Option Selling Flip Strategy",
+    "entry_rule": "Session open >= 08:05 UTC: Green ST(10,3) sells 1 ATM Put, Red ST(10,3) sells 1 ATM Call on nearest >=12h Deribit expiry (1x notional)",
+    "flip_rule": "Candle-close stop-and-reverse only (no fixed % SL): ST flip buys back open ATM option & immediately sells opposite ATM option at current spot",
+    "exit_rule": "Mandatory EOD square-off at 23:45 UTC daily (zero overnight hold); 0.5% ATM half-spread + Deribit option fee (2x Stress)"
+  },
+  "asset": "ETH",
+  "timeframe": "5m",
+  "summary": {
+    "underlying": "ETH",
+    "timeframe": "5m",
+    "stress": false,
+    "days_tested": 746,
+    "total_legs": 4134,
+    "total_flips": 3388,
+    "avg_flips_per_day": 4.54,
+    "wins": 427,
+    "losses": 319,
+    "win_rate_pct": 57.24,
+    "gross_pnl_usd": 51957.46,
+    "total_costs_usd": 45513.87,
+    "net_profit_usd": 6443.49,
+    "net_return_pct": 64.43,
+    "final_equity_usd": 16443.5,
+    "profit_factor": 1.154,
+    "sharpe_annualized": 1.254,
+    "max_drawdown_pct": 16.77,
+    "max_drawdown_usd": 3311.32,
+    "ex_top5_winners_usd": 4701.58,
+    "half1_net_usd": 6606.49,
+    "half1_pf": 1.356,
+    "half2_net_usd": -163.0,
+    "half2_pf": 0.993,
+    "mc_1000_p5_return_pct": 64.2,
+    "mc_1000_p95_max_dd_pct": 29.09,
+    "puts": {
+      "legs": 2075,
+      "wins": 914,
+      "gross_pnl": 26971.34,
+      "costs": 22876.39,
+      "net_pnl": 4094.96
+    },
+    "calls": {
+      "legs": 2059,
+      "wins": 891,
+      "gross_pnl": 24986.14,
+      "costs": 22637.59,
+      "net_pnl": 2348.54
+    }
+  }
+}

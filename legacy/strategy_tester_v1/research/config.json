@@ -1,0 +1,159 @@
+{
+  "pipeline_version": "1.0.0",
+  "strategies": [
+    {
+      "id": "st_rsi_6040",
+      "name": "Positional Supertrend + RSI 60/40 Breakout",
+      "params": {
+        "st_atr_len": 10,
+        "st_factor": 3.0,
+        "rsi_len": 14,
+        "rsi_bull_lvl": 60.0,
+        "rsi_bear_lvl": 40.0,
+        "segment_mode": "Both (F&O / Long & Short)",
+        "entry_mode": "Candle High/Low Stop",
+        "init_sl_mode": "Supertrend Line",
+        "swing_len": 10,
+        "cancel_bars": 3
+      }
+    },
+    {
+      "id": "sr_bear_breakout",
+      "name": "Bearish S&R Range Breakdown (Short Only, 1:1 & 1:2 Dual TP)",
+      "params": {
+        "direction": "Short Only",
+        "primary_timeframes": ["15m", "30m"],
+        "indicators": "None (Pure Price Action)",
+        "pivot_left": 3,
+        "pivot_right": 3,
+        "lookback_bars": 80,
+        "min_swing_highs": 2,
+        "min_swing_lows": 2,
+        "sl_range_pct": 0.60,
+        "tp1_rr": 1.0,
+        "tp2_rr": 2.0,
+        "tp1_fraction": 0.50,
+        "pyramiding": 0,
+        "capital_allocation_pct": 100.0
+      }
+    }
+  ],
+  "asset_selection_rule": {
+    "description": "Top 10 Binance USDT-M perpetual contracts by trailing 12-month average daily USD quote volume (2025-12-07..2026-12-07 closed daily bars) among contracts onboarded on or before 2023-12-07 (>= 3 years history).",
+    "cutoff_onboard_date": "2023-12-07",
+    "adv_window_days": 365
+  },
+  "assets": [
+    {
+      "symbol": "BTCUSDT",
+      "onboard_date": "2019-09-08",
+      "adv_usd_12m": 11986895123.14,
+      "tick_size": 0.1,
+      "slippage_bps": 1.0
+    },
+    {
+      "symbol": "ETHUSDT",
+      "onboard_date": "2019-11-27",
+      "adv_usd_12m": 9346396243.87,
+      "tick_size": 0.01,
+      "slippage_bps": 1.06
+    },
+    {
+      "symbol": "SOLUSDT",
+      "onboard_date": "2020-09-14",
+      "adv_usd_12m": 1988668927.95,
+      "tick_size": 0.01,
+      "slippage_bps": 1.57
+    },
+    {
+      "symbol": "ZECUSDT",
+      "onboard_date": "2020-02-05",
+      "adv_usd_12m": 1109530367.05,
+      "tick_size": 0.01,
+      "slippage_bps": 1.81
+    },
+    {
+      "symbol": "XRPUSDT",
+      "onboard_date": "2020-01-06",
+      "adv_usd_12m": 844005102.69,
+      "tick_size": 0.0001,
+      "slippage_bps": 1.94
+    },
+    {
+      "symbol": "DOGEUSDT",
+      "onboard_date": "2020-07-10",
+      "adv_usd_12m": 487373272.39,
+      "tick_size": 1e-05,
+      "slippage_bps": 2.23
+    },
+    {
+      "symbol": "BNBUSDT",
+      "onboard_date": "2020-02-10",
+      "adv_usd_12m": 381451061.26,
+      "tick_size": 0.01,
+      "slippage_bps": 2.37
+    },
+    {
+      "symbol": "1000PEPEUSDT",
+      "onboard_date": "2023-05-05",
+      "adv_usd_12m": 305062657.14,
+      "tick_size": 1e-07,
+      "slippage_bps": 2.5
+    },
+    {
+      "symbol": "NEARUSDT",
+      "onboard_date": "2020-10-15",
+      "adv_usd_12m": 257760510.79,
+      "tick_size": 0.001,
+      "slippage_bps": 2.61
+    },
+    {
+      "symbol": "SUIUSDT",
+      "onboard_date": "2023-05-03",
+      "adv_usd_12m": 231886243.17,
+      "tick_size": 0.0001,
+      "slippage_bps": 2.68
+    }
+  ],
+  "timeframes": [
+    "1m",
+    "5m",
+    "15m",
+    "30m",
+    "45m",
+    "1h",
+    "2h",
+    "4h"
+  ],
+  "costs_and_sizing": {
+    "initial_capital": 10000.0,
+    "notional_equity_multiple": 1.0,
+    "max_positions_per_strategy_asset": 1,
+    "taker_fee_per_side": 0.00045,
+    "slippage_model": "max(slippage_bps * 1e-4 * price, tick_size); slippage_bps = clip(1.0 * (ADV_BTC / ADV_asset)^0.25, 1.0, 6.0)",
+    "apply_funding": true,
+    "stress_taker_fee_per_side": 0.0009,
+    "stress_slippage_multiplier": 2.0
+  },
+  "data_split": {
+    "selection_start_utc": "2019-01-01T00:00:00Z",
+    "selection_end_utc": "2023-12-31T23:59:59Z",
+    "holdout_start_utc": "2024-01-01T00:00:00Z",
+    "holdout_end_utc": "2025-12-31T23:59:59Z",
+    "reference_start_utc": "2026-01-01T00:00:00Z"
+  },
+  "random_baseline": {
+    "n_sims": 200,
+    "seed": 42
+  },
+  "pass_criteria": {
+    "min_median_pf": 1.1,
+    "min_pct_assets_pf_gt_1": 0.7,
+    "min_trades_per_asset": 100,
+    "min_pct_positive_years": 0.6,
+    "require_profitable_ex_top5": true,
+    "min_adjacent_tf_median_pf": 1.05,
+    "min_stress_median_pf": 1.0,
+    "min_random_baseline_percentile": 95.0
+  }
+}

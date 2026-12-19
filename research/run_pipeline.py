@@ -1035,24 +1035,42 @@ def main() -> int:
                         live_sim._close_position(idx_bar, int(ot_1m[lat_idx]) if lat_idx >= 0 else int(ot_htf[idx_bar]), ex_px, live_sim.queued_close_reason)
                         live_sim.queued_close_reason = None
                     if live_sim.pos_side == 0 and live_sim.queued_entry is not None:
-                        s_str, sl_p, tp_p, ex_imm = live_sim.queued_entry
+                        s_str, _stop_px, sl_p, tp_p, ex_imm, _ttl, tp1_rr, tp2_rr, tp1_frac, req_pos_risk = live_sim.queued_entry
                         live_sim.queued_entry = None
                         if live_sim.cash > 0 and exec_open > 0:
                             slp = live_sim._slip(exec_open)
                             f_px = exec_open + slp if s_str == "Long" else max(EPS, exec_open - slp)
-                            q_val = live_sim.cash / f_px
-                            ef = q_val * f_px * live_sim.taker_fee_rate
-                            live_sim.cash -= ef
-                            live_sim.pos_side = 1 if s_str == "Long" else -1
-                            live_sim.entry_bar = idx_bar
-                            live_sim.entry_time_ms = int(ot_1m[lat_idx]) if lat_idx >= 0 else int(ot_htf[idx_bar])
-                            live_sim.entry_price = f_px
-                            live_sim.qty = q_val
-                            live_sim.entry_fee = ef
-                            live_sim.pos_funding_paid = 0.0
-                            live_sim.active_sl = sl_p
-                            live_sim.active_tp = tp_p
-                            live_sim.exit_orders_active = ex_imm
+                            tp1_px = None
+                            tp2_px = tp_p
+                            ok_ent = True
+                            if tp1_rr is not None or req_pos_risk:
+                                risk_v = (f_px - sl_p) if (s_str == "Long" and sl_p is not None) else ((sl_p - f_px) if sl_p is not None else 0.0)
+                                if req_pos_risk and risk_v <= 0.0:
+                                    ok_ent = False
+                                elif risk_v > 0.0 and tp1_rr is not None and tp2_rr is not None:
+                                    if s_str == "Long":
+                                        tp1_px = f_px + tp1_rr * risk_v
+                                        tp2_px = f_px + tp2_rr * risk_v
+                                    else:
+                                        tp1_px = max(EPS, f_px - tp1_rr * risk_v)
+                                        tp2_px = max(EPS, f_px - tp2_rr * risk_v)
+                            if ok_ent:
+                                q_val = live_sim.cash / f_px
+                                ef = q_val * f_px * live_sim.taker_fee_rate
+                                live_sim.cash -= ef
+                                live_sim.pos_side = 1 if s_str == "Long" else -1
+                                live_sim.entry_bar = idx_bar
+                                live_sim.entry_time_ms = int(ot_1m[lat_idx]) if lat_idx >= 0 else int(ot_htf[idx_bar])
+                                live_sim.entry_price = f_px
+                                live_sim.qty = q_val
+                                live_sim.entry_fee = ef
+                                live_sim.pos_funding_paid = 0.0
+                                live_sim.active_sl = sl_p
+                                live_sim.active_tp = tp2_px
+                                live_sim.active_tp1 = tp1_px
+                                live_sim.tp1_hit = False
+                                live_sim.tp1_fraction = tp1_frac
+                                live_sim.exit_orders_active = ex_imm
                     best_eq, worst_eq = live_sim.cash, live_sim.cash
                     if live_sim.pos_side != 0:
                         live_sim.bars_in_position += 1
@@ -1062,35 +1080,55 @@ def main() -> int:
                             if live_sim.pos_side == 1:
                                 best_eq = max(best_eq, live_sim.cash + (mh - live_sim.entry_price) * live_sim.qty)
                                 worst_eq = min(worst_eq, live_sim.cash + (ml - live_sim.entry_price) * live_sim.qty)
-                                if live_sim.exit_orders_active and live_sim.active_sl is not None and live_sim.active_tp is not None:
-                                    if mo <= live_sim.active_sl:
+                                if live_sim.exit_orders_active and (live_sim.active_sl is not None or live_sim.active_tp is not None or live_sim.active_tp1 is not None):
+                                    if live_sim.active_sl is not None and mo <= live_sim.active_sl:
                                         live_sim._close_position(idx_bar, int(ot_1m[m]), max(EPS, mo - live_sim._slip(mo)), "Stop Loss")
                                         break
-                                    elif mo >= live_sim.active_tp:
-                                        live_sim._close_position(idx_bar, int(ot_1m[m]), mo, "Take Profit")
-                                        break
-                                    elif ml <= live_sim.active_sl:
+                                    elif live_sim.active_sl is not None and ml <= live_sim.active_sl:
                                         live_sim._close_position(idx_bar, int(ot_1m[m]), max(EPS, live_sim.active_sl - live_sim._slip(live_sim.active_sl)), "Stop Loss")
                                         break
-                                    elif mh >= live_sim.active_tp:
-                                        live_sim._close_position(idx_bar, int(ot_1m[m]), live_sim.active_tp, "Take Profit")
-                                        break
+                                    if not live_sim.tp1_hit and live_sim.active_tp1 is not None:
+                                        if mo >= live_sim.active_tp1:
+                                            live_sim._close_partial(idx_bar, int(ot_1m[m]), mo, live_sim.qty * live_sim.tp1_fraction, "Take Profit 1 (1:1)")
+                                            live_sim.tp1_hit = True
+                                            live_sim.active_tp1 = None
+                                        elif mh >= live_sim.active_tp1:
+                                            live_sim._close_partial(idx_bar, int(ot_1m[m]), live_sim.active_tp1, live_sim.qty * live_sim.tp1_fraction, "Take Profit 1 (1:1)")
+                                            live_sim.tp1_hit = True
+                                            live_sim.active_tp1 = None
+                                    if live_sim.pos_side != 0 and live_sim.active_tp is not None:
+                                        if mo >= live_sim.active_tp:
+                                            live_sim._close_position(idx_bar, int(ot_1m[m]), mo, "Take Profit 2 (1:2)" if live_sim.tp1_hit else "Take Profit")
+                                            break
+                                        elif mh >= live_sim.active_tp:
+                                            live_sim._close_position(idx_bar, int(ot_1m[m]), live_sim.active_tp, "Take Profit 2 (1:2)" if live_sim.tp1_hit else "Take Profit")
+                                            break
                             else:
                                 best_eq = max(best_eq, live_sim.cash + (live_sim.entry_price - ml) * live_sim.qty)
                                 worst_eq = min(worst_eq, live_sim.cash + (live_sim.entry_price - mh) * live_sim.qty)
-                                if live_sim.exit_orders_active and live_sim.active_sl is not None and live_sim.active_tp is not None:
-                                    if mo >= live_sim.active_sl:
+                                if live_sim.exit_orders_active and (live_sim.active_sl is not None or live_sim.active_tp is not None or live_sim.active_tp1 is not None):
+                                    if live_sim.active_sl is not None and mo >= live_sim.active_sl:
                                         live_sim._close_position(idx_bar, int(ot_1m[m]), mo + live_sim._slip(mo), "Stop Loss")
                                         break
-                                    elif mo <= live_sim.active_tp:
-                                        live_sim._close_position(idx_bar, int(ot_1m[m]), mo, "Take Profit")
-                                        break
-                                    elif mh >= live_sim.active_sl:
+                                    elif live_sim.active_sl is not None and mh >= live_sim.active_sl:
                                         live_sim._close_position(idx_bar, int(ot_1m[m]), live_sim.active_sl + live_sim._slip(live_sim.active_sl), "Stop Loss")
                                         break
-                                    elif ml <= live_sim.active_tp:
-                                        live_sim._close_position(idx_bar, int(ot_1m[m]), live_sim.active_tp, "Take Profit")
-                                        break
+                                    if not live_sim.tp1_hit and live_sim.active_tp1 is not None:
+                                        if mo <= live_sim.active_tp1:
+                                            live_sim._close_partial(idx_bar, int(ot_1m[m]), mo, live_sim.qty * live_sim.tp1_fraction, "Take Profit 1 (1:1)")
+                                            live_sim.tp1_hit = True
+                                            live_sim.active_tp1 = None
+                                        elif ml <= live_sim.active_tp1:
+                                            live_sim._close_partial(idx_bar, int(ot_1m[m]), live_sim.active_tp1, live_sim.qty * live_sim.tp1_fraction, "Take Profit 1 (1:1)")
+                                            live_sim.tp1_hit = True
+                                            live_sim.active_tp1 = None
+                                    if live_sim.pos_side != 0 and live_sim.active_tp is not None:
+                                        if mo <= live_sim.active_tp:
+                                            live_sim._close_position(idx_bar, int(ot_1m[m]), mo, "Take Profit 2 (1:2)" if live_sim.tp1_hit else "Take Profit")
+                                            break
+                                        elif ml <= live_sim.active_tp:
+                                            live_sim._close_position(idx_bar, int(ot_1m[m]), live_sim.active_tp, "Take Profit 2 (1:2)" if live_sim.tp1_hit else "Take Profit")
+                                            break
                     live_sim._apply_funding_up_to(int(ct_htf[idx_bar]), float(c_htf[idx_bar]), inclusive=True)
                     eq_c = live_sim.cash if live_sim.pos_side == 0 else (live_sim.cash + ((float(c_htf[idx_bar]) - live_sim.entry_price) if live_sim.pos_side == 1 else (live_sim.entry_price - float(c_htf[idx_bar]))) * live_sim.qty)
                     live_sim.equity_close.append(eq_c)
@@ -1098,8 +1136,9 @@ def main() -> int:
                     live_sim.equity_low.append(min(worst_eq, eq_c))
                     live_sim.bar_times_ms.append(int(ot_htf[idx_bar]))
                     sig = live_sim.strategy.on_bar(float(o_htf[idx_bar]), float(h_htf[idx_bar]), float(l_htf[idx_bar]), float(c_htf[idx_bar]), float(v_htf[idx_bar]), live_sim.pos_side)
-                    if live_sim.pos_side == 0 and sig.entry_side is not None and sig.sl_price is not None and sig.tp_price is not None:
-                        live_sim.queued_entry = (sig.entry_side, sig.sl_price, sig.tp_price, sig.exit_active_on_entry_bar)
+                    if live_sim.pos_side == 0 and sig.entry_side is not None and not sig.cancel_pending:
+                        if sig.entry_stop_price is not None or (sig.sl_price is not None and (sig.tp_price is not None or sig.tp1_rr is not None)):
+                            live_sim.queued_entry = (sig.entry_side, sig.entry_stop_price, sig.sl_price, sig.tp_price, sig.exit_active_on_entry_bar, max(1, sig.entry_cancel_bars), sig.tp1_rr, sig.tp2_rr, sig.tp1_fraction, sig.require_positive_risk)
                     elif live_sim.pos_side == 1:
                         live_sim.queued_close_reason = "Opposite Bearish Signal" if sig.opp_close_long else None
                         live_sim.exit_orders_active = not sig.opp_close_long

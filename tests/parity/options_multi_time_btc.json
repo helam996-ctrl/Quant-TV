@@ -1,0 +1,38 @@
+{
+  "strategy": {
+    "id": "multi_time_options",
+    "name": "Crypto Multi-Time Short Strangle (4 Staggered UTC Tranches)",
+    "entry_rule": "4 equal 0.25x tranches/day at 08:05, 10:05, 13:05, 15:05 UTC; Sell 1 OTM Call & Put closest to Spot * 0.0020 on >=12h expiry",
+    "sl_rule": "Per-leg Mark Price SL: Initial = 2x Entry Price; when Mark <= 0.5x Entry Price, trail SL by 50% down to Entry (Breakeven)",
+    "exit_rule": "Intraday EOD square-off of all remaining legs at 23:45 UTC (no overnight carry); Maker mid-limit entry/EOD vs taker SL slip"
+  },
+  "asset": "BTC",
+  "summary": {
+    "underlying": "BTC",
+    "stress": false,
+    "days_tested": 749,
+    "total_legs": 5988,
+    "wins": 80,
+    "losses": 669,
+    "win_rate_pct": 10.68,
+    "net_profit_usd": -8326.7,
+    "net_return_pct": -83.27,
+    "final_equity_usd": 1673.3,
+    "profit_factor": 0.036,
+    "sharpe_annualized": -18.257,
+    "max_drawdown_pct": 83.29,
+    "max_drawdown_usd": 8329.33,
+    "total_costs_usd": 3803.92,
+    "ex_top5_winners_usd": -8408.67,
+    "total_trailed_legs": 3967,
+    "exits_sl_2x": 1917,
+    "exits_trailed_be_sl": 2213,
+    "exits_eod_2345": 1858,
+    "half1_net_usd": -5974.28,
+    "half1_pf": 0.038,
+    "half2_net_usd": -2352.42,
+    "half2_pf": 0.03,
+    "mc_1000_p5_return_pct": -83.27,
+    "mc_1000_p95_max_dd_pct": 83.3
+  }
+}

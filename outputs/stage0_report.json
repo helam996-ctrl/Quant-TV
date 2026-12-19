@@ -6,11 +6,26 @@
       "mismatches": 0,
       "pivot_delay_ok": true,
       "status": "PASS"
+    },
+    "sr_bear_breakout": {
+      "bars_tested": 42,
+      "signal_bars_checked": 26,
+      "mismatches": 0,
+      "pivot_delay_ok": true,
+      "status": "PASS"
     }
   },
   "stage_0b_0d_fill_and_live_parity": {
     "st_rsi_6040": {
       "trades_verified": 182,
+      "same_bar_fills": 0,
+      "fill_price_mismatches": 0,
+      "live_sim_trade_diffs": 0,
+      "parity_pct": 100.0,
+      "status": "PASS"
+    },
+    "sr_bear_breakout": {
+      "trades_verified": 111,
       "same_bar_fills": 0,
       "fill_price_mismatches": 0,
       "live_sim_trade_diffs": 0,

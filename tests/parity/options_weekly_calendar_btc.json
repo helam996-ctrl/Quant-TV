@@ -1,0 +1,39 @@
+{
+  "strategy": {
+    "id": "weekly_hedged_calendar_spread",
+    "name": "Unconventional Weekly Hedged Calendar Spread (DVOL x 2)",
+    "entry_rule": "Weekly Friday 12:00 UTC (causal 08:00-12:00 UTC chain); Current-week OTM Call/Put closest to DVOL*2 USD; Next-week OTM Call/Put with slightly higher premium",
+    "adjustment_rule": "Max 1 adjustment/cycle (>=2h pre-expiry): Upside Breach closes Puts & sells 1 Nxt Put matching Long Call price; Downside Breach closes Calls & buys 1 extra Nxt Put",
+    "exit_rule": "75% Upfront Defined Max-Loss Hard Stop OR Normal Friday 08:00 UTC Expiry Exit",
+    "sizing_and_costs": "Initial $10,000, 1x underlying notional/leg, Deribit taker/settlement fees + 1.5% option spread slippage (2x in Stress)"
+  },
+  "asset": "BTC",
+  "summary": {
+    "underlying": "BTC",
+    "stress": false,
+    "cycles_tested": 106,
+    "cycles_skipped_missing_chain": 0,
+    "wins": 22,
+    "losses": 84,
+    "win_rate_pct": 20.75,
+    "net_profit_usd": -6755.51,
+    "net_return_pct": -67.56,
+    "final_equity_usd": 3244.46,
+    "profit_factor": 0.08,
+    "sharpe_annualized": -2.702,
+    "max_drawdown_pct": 68.65,
+    "max_drawdown_usd": 6864.66,
+    "total_fees_and_slippage_usd": 1033.79,
+    "ex_top5_winners_usd": -7190.67,
+    "exits_normal_expiry": 89,
+    "exits_75_max_loss_sl": 17,
+    "adjustments_upside_breach": 4,
+    "adjustments_downside_breach": 3,
+    "half1_net_usd": -4945.34,
+    "half1_pf": 0.052,
+    "half2_net_usd": -1810.17,
+    "half2_pf": 0.149,
+    "mc_1000_p5_return_pct": -67.54,
+    "mc_1000_p95_max_dd_pct": 68.86
+  }
+}

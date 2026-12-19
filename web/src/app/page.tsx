@@ -30,7 +30,7 @@ import EquityChart from "@/components/EquityChart";
 import OptionsPanel, { OptionsResultsPayload } from "@/components/OptionsPanel";
 import MultiTimeOptionsPanel, { MultiTimeResultsPayload } from "@/components/MultiTimeOptionsPanel";
 import SupertrendOptionsPanel, { SupertrendOptionsPayload } from "@/components/SupertrendOptionsPanel";
-import QuantStudioPanel from "@/components/QuantStudioPanel";
+import AnalyticsPanel from "@/components/AnalyticsPanel";
 
 interface AssetConfig {
   symbol: string;
@@ -223,7 +223,26 @@ export default function TradingViewQuantPage() {
   const [optionsData, setOptionsData] = useState<OptionsResultsPayload | null>(null);
   const [multiTimeData, setMultiTimeData] = useState<MultiTimeResultsPayload | null>(null);
   const [supertrendOptData, setSupertrendOptData] = useState<SupertrendOptionsPayload | null>(null);
-  const [terminalMode, setTerminalMode] = useState<"studio" | "supertrend_opt" | "multi_time" | "options" | "futures">("supertrend_opt");
+  const [terminalMode, setTerminalMode] = useState<"custom_strat" | "supertrend_opt" | "multi_time" | "options" | "futures">("supertrend_opt");
+  const [regStrategies, setRegStrategies] = useState<{ id: string; name: string; asset_class: "perp" | "options" }[]>([]);
+  const [activeRegStratId, setActiveRegStratId] = useState<string | null>(null);
+
+  const loadRegStrategies = useCallback(async () => {
+    try {
+      const apiBase = process.env.NEXT_PUBLIC_API_BASE || "";
+      const r = await fetch(`${apiBase}/api/analytics/strategies`);
+      if (r.ok) {
+        const d = await r.json();
+        setRegStrategies(d.strategies || []);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRegStrategies();
+  }, [loadRegStrategies]);
 
   // Interactive Live Trading Simulation (Bar-by-Bar Replay)
   const [liveSimActive, setLiveSimActive] = useState<boolean>(false);
@@ -686,12 +705,6 @@ export default function TradingViewQuantPage() {
 
           <div className="tv-group" style={{ gap: 2 }}>
             <button
-              className={`tv-tf-btn ${terminalMode === "studio" ? "active" : ""}`}
-              onClick={() => setTerminalMode("studio")}
-            >
-              Strategy Studio
-            </button>
-            <button
               className={`tv-tf-btn ${terminalMode === "supertrend_opt" ? "active" : ""}`}
               onClick={() => setTerminalMode("supertrend_opt")}
             >
@@ -715,6 +728,18 @@ export default function TradingViewQuantPage() {
             >
               Perp Futures
             </button>
+            {regStrategies.map((rs) => (
+              <button
+                key={rs.id}
+                className={`tv-tf-btn ${terminalMode === "custom_strat" && activeRegStratId === rs.id ? "active" : ""}`}
+                onClick={() => {
+                  setActiveRegStratId(rs.id);
+                  setTerminalMode("custom_strat");
+                }}
+              >
+                {rs.name}
+              </button>
+            ))}
           </div>
 
           {terminalMode === "futures" && (
@@ -908,8 +933,18 @@ export default function TradingViewQuantPage() {
           <div className="tv-group">
             <span className="tv-pill green">DERIBIT 13.86M TRADES</span>
             <span className="tv-pill amber">
-              {terminalMode === "studio"
-                ? "PYTHON STUDIO"
+              {terminalMode === "custom_strat"
+                ? (activeRegStratId === "ch6_5_vwap_straddle"
+                    ? "VWAP STRADDLE | 5M MARK"
+                    : activeRegStratId === "ch6_7_expiry_decay"
+                    ? "2-DAY OTM STRANGLE"
+                    : activeRegStratId === "ch6_8_combined_sl_strangle"
+                    ? "COMBINED +40% SL"
+                    : activeRegStratId === "ch6_9_theta_reentry"
+                    ? "ATM THETA RE-ENTRY"
+                    : activeRegStratId === "ch6_12_momentum_selling"
+                    ? "MOMENTUM -10% SELL"
+                    : "CRYPTO OPTIONS")
                 : terminalMode === "supertrend_opt"
                 ? "ST(10,3) ATM FLIP"
                 : terminalMode === "multi_time"
@@ -920,8 +955,18 @@ export default function TradingViewQuantPage() {
         )}
       </header>
 
-      {terminalMode === "studio" ? (
-        <QuantStudioPanel />
+      {terminalMode === "custom_strat" && regStrategies.find((x) => x.id === activeRegStratId) ? (
+        <AnalyticsPanel
+          key={activeRegStratId ?? "none"}
+          defaultAssetClass={regStrategies.find((x) => x.id === activeRegStratId)!.asset_class}
+          defaultSymbol={regStrategies.find((x) => x.id === activeRegStratId)!.asset_class === "perp" ? "BTCUSDT" : "BTC"}
+          lockedStrategyId={activeRegStratId}
+          onRemoveStrategy={(rid) => {
+            setRegStrategies((prev) => prev.filter((x) => x.id !== rid));
+            setActiveRegStratId(null);
+            setTerminalMode("supertrend_opt");
+          }}
+        />
       ) : terminalMode === "supertrend_opt" && supertrendOptData ? (
         <SupertrendOptionsPanel data={supertrendOptData} onDelete={handleDeleteSupertrendOpt} />
       ) : terminalMode === "multi_time" && multiTimeData ? (

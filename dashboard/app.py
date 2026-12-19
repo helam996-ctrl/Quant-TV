@@ -9,11 +9,12 @@ import math
 from pathlib import Path
 import sys
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-import traceback
+from pydantic import BaseModel, Field
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -25,9 +26,12 @@ WEB_OUT_DIR = ROOT_DIR / "web" / "out"
 sys.path.insert(0, str(ROOT_DIR))
 from research.engine import run_backtest_df  # noqa: E402
 from research.guard import get_config, load_guarded_market_data, log_ledger  # noqa: E402
-from quant_studio.routes import studio_router  # noqa: E402
+from analytics.data_loader import get_data_health  # noqa: E402
+from analytics.evaluator import evaluate_registered_strategy  # noqa: E402
+from strategies import list_strategies as list_registered_strategies, remove_strategy as remove_registered_strategy  # noqa: E402
 
 app = FastAPI(title="Quant Research Terminal API", version="2.0.0")
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
@@ -37,30 +41,82 @@ app.add_middleware(
 )
 
 
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    return JSONResponse(status_code=500, content={"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()})
+class EvaluateReq(BaseModel):
+    strategy_id: str
+    symbol: str = "BTCUSDT"
+    timeframe: str = "4h"
+    split: str = "selection"
+    allow_holdout: bool = False
+    start_date: str | None = None
+    end_date: str | None = None
+    cost_cfg: dict = Field(default_factory=lambda: {"preset": "1x"})
+    filters: dict = Field(default_factory=dict)
+    hmm_enabled: bool = True
+    hmm_config: dict = Field(default_factory=dict)
+    initial_capital: float = 10_000.0
+    seed: int = 42
 
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "service": "quant-studio", "url": "http://127.0.0.1:8500"}
+    return {"status": "ok", "service": "quant-tv", "url": "http://127.0.0.1:8500"}
 
 
 @app.get("/data/health")
-def root_data_health():
-    from quant_studio.data_loader import get_data_health
+def data_health():
     return get_data_health()
 
 
-app.include_router(studio_router)
+@app.get("/api/analytics/strategies")
+def api_analytics_strategies(asset_class: str | None = None):
+    return {"strategies": list_registered_strategies(asset_class)}
+
+
+@app.delete("/api/analytics/strategies/{strategy_id}")
+def api_remove_analytics_strategy(strategy_id: str):
+    removed = remove_registered_strategy(strategy_id)
+    cache_file = ROOT_DIR / "outputs" / "strategy_cache" / f"{strategy_id}.json"
+    if cache_file.exists():
+        cache_file.unlink()
+    return {"removed": removed, "strategy_id": strategy_id}
+
+
+@app.get("/api/analytics/cached/{strategy_id}")
+def api_get_cached_strategy(strategy_id: str):
+    cache_file = ROOT_DIR / "outputs" / "strategy_cache" / f"{strategy_id}.json"
+    if cache_file.exists():
+        return FileResponse(cache_file, media_type="application/json")
+    res = evaluate_registered_strategy(strategy_id=strategy_id, symbol="BTC", start_date="2024-11-21", end_date="2026-05-01")
+    if res.get("status") in ("ok", "no_trades"):
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(res, default=str), encoding="utf-8")
+    return res
+
+
+@app.post("/api/analytics/evaluate")
+def api_analytics_evaluate(req: EvaluateReq):
+    return evaluate_registered_strategy(
+        strategy_id=req.strategy_id,
+        symbol=req.symbol,
+        timeframe=req.timeframe,
+        split=req.split,
+        allow_holdout=req.allow_holdout,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        cost_cfg=req.cost_cfg,
+        filters=req.filters,
+        hmm_enabled=req.hmm_enabled,
+        hmm_config=req.hmm_config,
+        initial_capital=req.initial_capital,
+        seed=req.seed,
+    )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if (WEB_OUT_DIR / "_next").exists():
     app.mount("/_next", StaticFiles(directory=WEB_OUT_DIR / "_next"), name="next_assets")
 
 _CHART_CACHE: OrderedDict[tuple[str, str, str, bool], dict] = OrderedDict()
 MAX_CACHE = 12
-MAX_CANDLES_RETURN = 30_000
+MAX_CANDLES_RETURN = 200_000
 
 
 def _read_json(path: Path):
@@ -532,7 +588,7 @@ def _compute_cached_chart_run(strategy: str, symbol: str, timeframe: str, stress
 
     bnh_pct = ((float(closes[-1]) - float(closes[0])) / float(closes[0])) * 100.0 if len(closes) else 0.0
     sl_c = sum(1 for t in trades_out if t["exit_reason"] == "Stop Loss")
-    tp_c = sum(1 for t in trades_out if t["exit_reason"] == "Take Profit")
+    tp_c = sum(1 for t in trades_out if t["exit_reason"].startswith("Take Profit"))
     opp_c = sum(1 for t in trades_out if t["exit_reason"].startswith("Opposite"))
 
     bundle = {
@@ -582,35 +638,68 @@ def get_chart_data(
     if n <= MAX_CANDLES_RETURN:
         s_idx, e_idx = 0, n
         is_sliced = False
-    else:
+        candles = [
+            {
+                "time": int(times_sec[i]),
+                "open": float(opens[i]),
+                "high": float(highs[i]),
+                "low": float(lows[i]),
+                "close": float(closes[i]),
+                "volume": float(vols[i]),
+            }
+            for i in range(s_idx, e_idx)
+        ]
+        sma_pts = [
+            {"time": int(times_sec[i]), "value": float(sma50[i])}
+            for i in range(s_idx, e_idx)
+            if not math.isnan(sma50[i])
+        ]
+    elif center_time is not None:
         is_sliced = True
-        if center_time is not None:
-            pos = int(np.searchsorted(times_sec, center_time))
-            half = MAX_CANDLES_RETURN // 2
-            s_idx = max(0, pos - half)
-            e_idx = min(n, s_idx + MAX_CANDLES_RETURN)
-            if e_idx == n:
-                s_idx = max(0, n - MAX_CANDLES_RETURN)
-        else:
-            s_idx = max(0, n - MAX_CANDLES_RETURN)
-            e_idx = n
-
-    candles = [
-        {
-            "time": int(times_sec[i]),
-            "open": float(opens[i]),
-            "high": float(highs[i]),
-            "low": float(lows[i]),
-            "close": float(closes[i]),
-            "volume": float(vols[i]),
-        }
-        for i in range(s_idx, e_idx)
-    ]
-    sma_pts = [
-        {"time": int(times_sec[i]), "value": float(sma50[i])}
-        for i in range(s_idx, e_idx)
-        if not math.isnan(sma50[i])
-    ]
+        slice_cap = 30_000
+        pos = int(np.searchsorted(times_sec, center_time))
+        half = slice_cap // 2
+        s_idx = max(0, pos - half)
+        e_idx = min(n, s_idx + slice_cap)
+        if e_idx == n:
+            s_idx = max(0, n - slice_cap)
+        candles = [
+            {
+                "time": int(times_sec[i]),
+                "open": float(opens[i]),
+                "high": float(highs[i]),
+                "low": float(lows[i]),
+                "close": float(closes[i]),
+                "volume": float(vols[i]),
+            }
+            for i in range(s_idx, e_idx)
+        ]
+        sma_pts = [
+            {"time": int(times_sec[i]), "value": float(sma50[i])}
+            for i in range(s_idx, e_idx)
+            if not math.isnan(sma50[i])
+        ]
+    else:
+        # Full-history 2019-2023 overview for high-frequency 1m/5m without browser lag
+        is_sliced = False
+        s_idx, e_idx = 0, n
+        step = max(1, math.ceil(n / 40_000))
+        candles = []
+        sma_pts = []
+        for i in range(0, n, step):
+            j = min(n, i + step)
+            candles.append(
+                {
+                    "time": int(times_sec[i]),
+                    "open": float(opens[i]),
+                    "high": float(np.max(highs[i:j])),
+                    "low": float(np.min(lows[i:j])),
+                    "close": float(closes[j - 1]),
+                    "volume": float(np.sum(vols[i:j])),
+                }
+            )
+            if not math.isnan(sma50[j - 1]):
+                sma_pts.append({"time": int(times_sec[i]), "value": float(sma50[j - 1])})
 
     return JSONResponse(
         {

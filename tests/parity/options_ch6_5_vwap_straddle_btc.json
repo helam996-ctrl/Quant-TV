@@ -1,0 +1,90 @@
+{
+  "strategy": {
+    "id": "ch6_5_vwap_straddle",
+    "name": "6.5 Combined Option + VWAP Straddle",
+    "entry_rule": "08:00 UTC 24h cycle (30m warmup/cutoff). Track session VWAP of ATM Call+Put premium; sell ATM Straddle when Combined <= 0.97 * VWAP (max 3/day).",
+    "sl_rule": "Exit immediately when Combined Call+Put premium touches or crosses above session VWAP (Combined >= VWAP).",
+    "exit_rule": "24h cycle square-off 30m before 08:00 UTC rollover; real bid/ask + Bybit non-VIP fees (0.03% capped 7% opt px)."
+  },
+  "asset": "BTC",
+  "summary": {
+    "underlying": "BTC",
+    "filter": "all",
+    "stress": false,
+    "sample_size": 4154,
+    "noise_flag": false,
+    "total_trades": 4154,
+    "days_tested": 749,
+    "wins": 2071,
+    "losses": 2083,
+    "win_rate_pct": 49.86,
+    "net_profit_usd": -34984.47,
+    "net_return_pct": -349.84,
+    "final_equity_usd": -24984.47,
+    "profit_factor": 0.64,
+    "sharpe": -0.288,
+    "max_drawdown_pct": 346.6,
+    "total_fees_usd": 18724.55,
+    "total_slippage_usd": 6155.02,
+    "fee_cap_hit_rate_pct": 45.4,
+    "ex_top5_usd": -35631.24,
+    "mc_1000_p5_return_pct": -349.84,
+    "mc_1000_p95_max_dd_pct": 352.29,
+    "mc_dd_histogram": [
+      {
+        "bin_label": "323.1%..326.5%",
+        "count": 1,
+        "pct": 0.1
+      },
+      {
+        "bin_label": "326.5%..329.9%",
+        "count": 1,
+        "pct": 0.1
+      },
+      {
+        "bin_label": "329.9%..333.3%",
+        "count": 4,
+        "pct": 0.4
+      },
+      {
+        "bin_label": "333.3%..336.7%",
+        "count": 8,
+        "pct": 0.8
+      },
+      {
+        "bin_label": "336.7%..340.1%",
+        "count": 17,
+        "pct": 1.7
+      },
+      {
+        "bin_label": "340.1%..343.5%",
+        "count": 73,
+        "pct": 7.3
+      },
+      {
+        "bin_label": "343.5%..346.9%",
+        "count": 184,
+        "pct": 18.4
+      },
+      {
+        "bin_label": "346.9%..350.3%",
+        "count": 501,
+        "pct": 50.1
+      },
+      {
+        "bin_label": "350.3%..353.7%",
+        "count": 194,
+        "pct": 19.4
+      },
+      {
+        "bin_label": "353.7%..357.1%",
+        "count": 17,
+        "pct": 1.7
+      }
+    ],
+    "is_pf": 0.682,
+    "oos_pf": 0.525,
+    "is_oos_deg_pct": 23.0,
+    "deflated_sharpe_prob": 0.0
+  }
+}

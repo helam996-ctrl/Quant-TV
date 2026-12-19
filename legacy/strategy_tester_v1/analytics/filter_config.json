@@ -1,0 +1,9 @@
+{
+  "adx_period": 14,
+  "adx_min": 20.0,
+  "vol_lookback": 48,
+  "vol_window": 14,
+  "iv_rank_lookback": 30,
+  "funding_window_minutes": 30
+}
+

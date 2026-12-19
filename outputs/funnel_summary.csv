@@ -7,3 +7,11 @@ st_rsi_6040,45m,0.8938,0.0,155,0.2,-222927.09,-21219.42,0.8537,0.8529,85.0,False
 st_rsi_6040,1h,0.8537,0.0,124,0.2,-234415.51,-20264.65,0.9221,0.8274,55.0,False,True,False,False,False,False,False,False
 st_rsi_6040,2h,0.9221,0.1,57,0.6,-263233.75,-25156.43,0.9534,0.8996,87.5,False,False,True,False,False,False,False,False
 st_rsi_6040,4h,0.9534,0.4,24,0.6,-272581.93,-19655.64,0.9221,0.9276,96.5,False,False,True,False,False,False,True,False
+sr_bear_breakout,1m,0.6926,0.0,3035,0.0,-110014.43,-10956.39,0.7632,0.505,100.0,False,True,False,False,False,False,True,False
+sr_bear_breakout,5m,0.7632,0.0,747,0.0,-106312.57,-11147.74,0.7977,0.5877,100.0,False,True,False,False,False,False,True,False
+sr_bear_breakout,15m,0.7977,0.0,280,0.0,-108717.27,-11617.24,0.8933,0.7144,100.0,False,True,False,False,False,False,True,False
+sr_bear_breakout,30m,0.8933,0.1,100,0.2,-91499.59,-9433.79,0.8776,0.8232,100.0,False,True,False,False,False,False,True,False
+sr_bear_breakout,45m,0.8776,0.2,95,0.4,-75083.04,-8537.13,0.8933,0.8341,100.0,False,False,False,False,False,False,True,False
+sr_bear_breakout,1h,0.8906,0.2,70,0.2,-74934.81,-7526.09,1.0115,0.8199,100.0,False,False,False,False,False,False,True,False
+sr_bear_breakout,2h,1.0115,0.5,34,0.6,-39267.46,-4815.51,0.9997,0.9597,100.0,False,False,True,False,False,False,True,False
+sr_bear_breakout,4h,0.9997,0.5,15,0.4,-51011.22,-5231.62,1.0115,0.9452,100.0,False,False,False,False,False,False,True,False

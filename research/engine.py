@@ -28,6 +28,10 @@ class BarSignal:
     entry_cancel_bars: int = 0
     cancel_pending: bool = False
     close_reason: str | None = None
+    tp1_rr: float | None = None
+    tp2_rr: float | None = None
+    tp1_fraction: float = 0.5
+    require_positive_risk: bool = False
 
 
 class StrategyStreamer(Protocol):
@@ -260,9 +264,136 @@ class StRsi6040Streamer:
         return sig
 
 
+class SrBearBreakoutStreamer:
+    """Short-only pure price-action Support & Resistance consolidation breakdown strategy.
+
+    Rules:
+    1. Identify consolidation range from at least 2 confirmed swing highs (Resistance)
+       and 2 confirmed swing lows (Support) within the rolling lookback window.
+    2. Wait for a candle closing strictly below Support (wicks below support ignored).
+    3. Ignore bullish breakouts above Resistance (short-only, no longs).
+    4. Enter Short at next bar open (100% equity, pyramiding = 0).
+    5. SL = Support + 0.60 * (Resistance - Support).
+    6. Dual TPs based on Risk = SL - Entry: 50% at TP1 (1:1), 50% at TP2 (1:2).
+    """
+
+    def __init__(self) -> None:
+        self.pivot_left = 3
+        self.pivot_right = 3
+        self.lookback_bars = 80
+        self.max_pivots = 10
+        self.min_range_pct = 0.004
+        self.max_range_pct = 0.15
+        self.boundary_tol = 0.45
+        self.sl_range_pct = 0.60
+        self.tp1_rr = 1.0
+        self.tp2_rr = 2.0
+        self.reset()
+
+    def reset(self) -> None:
+        self.bar_idx = -1
+        win_len = self.pivot_left + self.pivot_right + 1
+        self.h_win: deque[float] = deque(maxlen=win_len)
+        self.l_win: deque[float] = deque(maxlen=win_len)
+        self.swing_highs: deque[tuple[int, float]] = deque(maxlen=self.max_pivots)
+        self.swing_lows: deque[tuple[int, float]] = deque(maxlen=self.max_pivots)
+        self.prev_close: float | None = None
+        self.consumed_low_idx: int = -1
+        self.consumed_range_id: tuple[int, int, int, int] | None = None
+
+    def set_bar_context(self, open_time_ms: int, tick_size: float = 0.0) -> None:
+        return None
+
+    def _current_range(self) -> tuple[float, float, tuple[int, int, int, int], int] | None:
+        cutoff = self.bar_idx - self.lookback_bars
+        r_highs = [(i, p) for i, p in self.swing_highs if i >= cutoff]
+        r_lows = [(i, p) for i, p in self.swing_lows if i >= cutoff]
+        if len(r_highs) < 2 or len(r_lows) < 2:
+            return None
+
+        h1_idx, h1_px = r_highs[-2]
+        h2_idx, h2_px = r_highs[-1]
+        l1_idx, l1_px = r_lows[-2]
+        l2_idx, l2_px = r_lows[-1]
+
+        res = max(h1_px, h2_px)
+        sup = min(l1_px, l2_px)
+        height = res - sup
+        if sup <= 0.0 or height <= 0.0:
+            return None
+        range_pct = height / sup
+        if range_pct < self.min_range_pct or range_pct > self.max_range_pct:
+            return None
+        if abs(h1_px - h2_px) > self.boundary_tol * height:
+            return None
+        if abs(l1_px - l2_px) > self.boundary_tol * height:
+            return None
+
+        range_id = (h1_idx, h2_idx, l1_idx, l2_idx)
+        return res, sup, range_id, l2_idx
+
+    def on_bar(
+        self,
+        open_px: float,
+        high_px: float,
+        low_px: float,
+        close_px: float,
+        volume: float,
+        position_side: int,
+    ) -> BarSignal:
+        self.bar_idx += 1
+        self.h_win.append(high_px)
+        self.l_win.append(low_px)
+
+        if len(self.h_win) == self.pivot_left + self.pivot_right + 1:
+            p_idx = self.bar_idx - self.pivot_right
+            c_h = self.h_win[self.pivot_left]
+            c_l = self.l_win[self.pivot_left]
+            is_ph = all(c_h >= self.h_win[j] for j in range(self.pivot_left)) and all(
+                c_h > self.h_win[j] for j in range(self.pivot_left + 1, len(self.h_win))
+            )
+            is_pl = all(c_l <= self.l_win[j] for j in range(self.pivot_left)) and all(
+                c_l < self.l_win[j] for j in range(self.pivot_left + 1, len(self.l_win))
+            )
+            if is_ph:
+                self.swing_highs.append((p_idx, c_h))
+            if is_pl:
+                self.swing_lows.append((p_idx, c_l))
+
+        sig = BarSignal()
+        rng = self._current_range()
+        if rng is not None and self.prev_close is not None:
+            res, sup, range_id, l2_idx = rng
+            is_fresh = range_id != self.consumed_range_id and l2_idx > self.consumed_low_idx
+            if is_fresh:
+                if close_px > res:
+                    # Bullish breakout above resistance: ignore signal, never take longs
+                    self.consumed_range_id = range_id
+                    self.consumed_low_idx = l2_idx
+                elif close_px < sup and self.prev_close >= sup:
+                    # Clean candle close below support triggers short on next bar open
+                    self.consumed_range_id = range_id
+                    self.consumed_low_idx = l2_idx
+                    sl_px = sup + self.sl_range_pct * (res - sup)
+                    if position_side == 0 and close_px < sl_px:
+                        sig.entry_side = "Short"
+                        sig.sl_price = sl_px
+                        sig.tp_price = None
+                        sig.tp1_rr = self.tp1_rr
+                        sig.tp2_rr = self.tp2_rr
+                        sig.tp1_fraction = 0.5
+                        sig.require_positive_risk = True
+                        sig.exit_active_on_entry_bar = True
+
+        self.prev_close = close_px
+        return sig
+
+
 def make_strategy(strategy_id: str) -> StrategyStreamer:
     if strategy_id == "st_rsi_6040":
         return StRsi6040Streamer()
+    if strategy_id == "sr_bear_breakout":
+        return SrBearBreakoutStreamer()
     raise ValueError(repr(strategy_id))
 
 
@@ -324,9 +455,12 @@ class LiveSimulator:
         self.pos_funding_paid = 0.0
         self.active_sl: float | None = None
         self.active_tp: float | None = None
+        self.active_tp1: float | None = None
+        self.tp1_hit: bool = False
+        self.tp1_fraction: float = 0.5
         self.exit_orders_active = False
 
-        self.queued_entry: tuple[str, float | None, float | None, float | None, bool, int] | None = None
+        self.queued_entry: tuple[str, float | None, float | None, float | None, bool, int, float | None, float | None, float, bool] | None = None
         self.queued_close_reason: str | None = None
         self.entry_stop_price_active: float | None = None
         self.bars_in_position = 0
@@ -353,6 +487,44 @@ class LiveSimulator:
                 self.cash -= paid
                 self.pos_funding_paid += paid
             self.f_ptr += 1
+
+    def _close_partial(self, exit_bar: int, exit_time_ms: int, exit_price: float, close_qty: float, reason: str) -> None:
+        if close_qty <= 0.0 or self.qty <= 0.0:
+            return
+        if close_qty >= self.qty - EPS:
+            self._close_position(exit_bar, exit_time_ms, exit_price, reason)
+            return
+        frac = close_qty / self.qty
+        part_entry_fee = self.entry_fee * frac
+        part_funding = self.pos_funding_paid * frac
+        exit_fee = close_qty * exit_price * self.taker_fee_rate
+        self.cash -= exit_fee
+        gross = (exit_price - self.entry_price) * close_qty if self.pos_side == 1 else (self.entry_price - exit_price) * close_qty
+        self.cash += gross
+        net = gross - part_entry_fee - exit_fee - part_funding
+        self.trades.append(
+            ClosedTrade(
+                side="Long" if self.pos_side == 1 else "Short",
+                entry_bar=self.entry_bar,
+                exit_bar=exit_bar,
+                entry_time_ms=self.entry_time_ms,
+                exit_time_ms=exit_time_ms,
+                entry_price=self.entry_price,
+                exit_price=exit_price,
+                qty=close_qty,
+                fees_usd=part_entry_fee + exit_fee,
+                funding_paid_usd=part_funding,
+                gross_pnl_usd=gross,
+                net_pnl_usd=net,
+                exit_reason=reason,
+                sl_price=self.active_sl,
+                tp_price=exit_price,
+                entry_stop_price=self.entry_stop_price_active,
+            )
+        )
+        self.qty -= close_qty
+        self.entry_fee -= part_entry_fee
+        self.pos_funding_paid -= part_funding
 
     def _close_position(self, exit_bar: int, exit_time_ms: int, exit_price: float, reason: str) -> None:
         exit_fee = self.qty * exit_price * self.taker_fee_rate
@@ -386,6 +558,9 @@ class LiveSimulator:
         self.qty = 0.0
         self.active_sl = None
         self.active_tp = None
+        self.active_tp1 = None
+        self.tp1_hit = False
+        self.tp1_fraction = 0.5
         self.entry_stop_price_active = None
         self.exit_orders_active = False
 
@@ -422,7 +597,7 @@ class LiveSimulator:
 
         # 2. Execute queued market or pending stop entry (1x notional of equity, no leverage)
         if self.pos_side == 0 and self.queued_entry is not None:
-            side_str, stop_px, sl_px, tp_px, exit_imm, ttl = self.queued_entry
+            side_str, stop_px, sl_px, tp_px, exit_imm, ttl, tp1_rr, tp2_rr, tp1_frac, req_pos_risk = self.queued_entry
             self.queued_entry = None
             triggered = False
             ref_px = open_px
@@ -438,24 +613,42 @@ class LiveSimulator:
             if triggered and self.cash > 0.0 and ref_px > 0.0:
                 slip = self._slip(ref_px)
                 fill_px = ref_px + slip if side_str == "Long" else max(EPS, ref_px - slip)
-                qty = self.cash / fill_px  # 1x notional of equity
-                ent_fee = qty * fill_px * self.taker_fee_rate
-                self.cash -= ent_fee
-                self.pos_side = 1 if side_str == "Long" else -1
-                self.entry_bar = self.bar_idx
-                self.entry_time_ms = open_time_ms
-                self.entry_price = fill_px
-                self.qty = qty
-                self.entry_fee = ent_fee
-                self.pos_funding_paid = 0.0
-                self.active_sl = sl_px
-                self.active_tp = tp_px
-                self.entry_stop_price_active = stop_px
-                self.exit_orders_active = exit_imm
+                valid_entry = True
+                tp1_px = None
+                tp2_px = tp_px
+                if tp1_rr is not None or req_pos_risk:
+                    risk = (fill_px - sl_px) if (side_str == "Long" and sl_px is not None) else ((sl_px - fill_px) if sl_px is not None else 0.0)
+                    if req_pos_risk and risk <= 0.0:
+                        valid_entry = False
+                    elif risk > 0.0 and tp1_rr is not None and tp2_rr is not None:
+                        if side_str == "Long":
+                            tp1_px = fill_px + tp1_rr * risk
+                            tp2_px = fill_px + tp2_rr * risk
+                        else:
+                            tp1_px = max(EPS, fill_px - tp1_rr * risk)
+                            tp2_px = max(EPS, fill_px - tp2_rr * risk)
+                if valid_entry:
+                    qty = self.cash / fill_px  # 1x notional of equity
+                    ent_fee = qty * fill_px * self.taker_fee_rate
+                    self.cash -= ent_fee
+                    self.pos_side = 1 if side_str == "Long" else -1
+                    self.entry_bar = self.bar_idx
+                    self.entry_time_ms = open_time_ms
+                    self.entry_price = fill_px
+                    self.qty = qty
+                    self.entry_fee = ent_fee
+                    self.pos_funding_paid = 0.0
+                    self.active_sl = sl_px
+                    self.active_tp = tp2_px
+                    self.active_tp1 = tp1_px
+                    self.tp1_hit = False
+                    self.tp1_fraction = tp1_frac
+                    self.entry_stop_price_active = stop_px
+                    self.exit_orders_active = exit_imm
             elif not triggered and stop_px is not None:
                 ttl -= 1
                 if ttl > 0:
-                    self.queued_entry = (side_str, stop_px, sl_px, tp_px, exit_imm, ttl)
+                    self.queued_entry = (side_str, stop_px, sl_px, tp_px, exit_imm, ttl, tp1_rr, tp2_rr, tp1_frac, req_pos_risk)
 
         # 3. Check active SL/TP intrabar (conservative: SL wins ties!)
         best_eq = self.cash
@@ -469,7 +662,7 @@ class LiveSimulator:
                 best_eq = self.cash + (self.entry_price - low_px) * self.qty
                 worst_eq = self.cash + (self.entry_price - high_px) * self.qty
 
-            if self.exit_orders_active and (self.active_sl is not None or self.active_tp is not None):
+            if self.exit_orders_active and (self.active_sl is not None or self.active_tp is not None or self.active_tp1 is not None):
                 exited = False
                 exit_px = 0.0
                 reason = ""
@@ -479,35 +672,57 @@ class LiveSimulator:
                         exit_px = max(EPS, open_px - self._slip(open_px))
                         reason = "Stop Loss"
                         exited = True
-                    elif check_open_gap and self.active_tp is not None and open_px >= self.active_tp:
-                        exit_px = open_px
-                        reason = "Take Profit"
-                        exited = True
                     elif self.active_sl is not None and low_px <= self.active_sl:
                         exit_px = max(EPS, self.active_sl - self._slip(self.active_sl))
                         reason = "Stop Loss"
                         exited = True
-                    elif self.active_tp is not None and high_px >= self.active_tp:
-                        exit_px = self.active_tp
-                        reason = "Take Profit"
-                        exited = True
+                    else:
+                        if not self.tp1_hit and self.active_tp1 is not None:
+                            if check_open_gap and open_px >= self.active_tp1:
+                                self._close_partial(self.bar_idx, close_time_ms, open_px, self.qty * self.tp1_fraction, "Take Profit 1 (1:1)")
+                                self.tp1_hit = True
+                                self.active_tp1 = None
+                            elif high_px >= self.active_tp1:
+                                self._close_partial(self.bar_idx, close_time_ms, self.active_tp1, self.qty * self.tp1_fraction, "Take Profit 1 (1:1)")
+                                self.tp1_hit = True
+                                self.active_tp1 = None
+                        if self.pos_side != 0 and self.active_tp is not None:
+                            if check_open_gap and open_px >= self.active_tp:
+                                exit_px = open_px
+                                reason = "Take Profit 2 (1:2)" if self.tp1_hit else "Take Profit"
+                                exited = True
+                            elif high_px >= self.active_tp:
+                                exit_px = self.active_tp
+                                reason = "Take Profit 2 (1:2)" if self.tp1_hit else "Take Profit"
+                                exited = True
                 else:
                     if check_open_gap and self.active_sl is not None and open_px >= self.active_sl:
                         exit_px = open_px + self._slip(open_px)
                         reason = "Stop Loss"
                         exited = True
-                    elif check_open_gap and self.active_tp is not None and open_px <= self.active_tp:
-                        exit_px = open_px
-                        reason = "Take Profit"
-                        exited = True
                     elif self.active_sl is not None and high_px >= self.active_sl:
                         exit_px = self.active_sl + self._slip(self.active_sl)
                         reason = "Stop Loss"
                         exited = True
-                    elif self.active_tp is not None and low_px <= self.active_tp:
-                        exit_px = self.active_tp
-                        reason = "Take Profit"
-                        exited = True
+                    else:
+                        if not self.tp1_hit and self.active_tp1 is not None:
+                            if check_open_gap and open_px <= self.active_tp1:
+                                self._close_partial(self.bar_idx, close_time_ms, open_px, self.qty * self.tp1_fraction, "Take Profit 1 (1:1)")
+                                self.tp1_hit = True
+                                self.active_tp1 = None
+                            elif low_px <= self.active_tp1:
+                                self._close_partial(self.bar_idx, close_time_ms, self.active_tp1, self.qty * self.tp1_fraction, "Take Profit 1 (1:1)")
+                                self.tp1_hit = True
+                                self.active_tp1 = None
+                        if self.pos_side != 0 and self.active_tp is not None:
+                            if check_open_gap and open_px <= self.active_tp:
+                                exit_px = open_px
+                                reason = "Take Profit 2 (1:2)" if self.tp1_hit else "Take Profit"
+                                exited = True
+                            elif low_px <= self.active_tp:
+                                exit_px = self.active_tp
+                                reason = "Take Profit 2 (1:2)" if self.tp1_hit else "Take Profit"
+                                exited = True
 
                 if exited:
                     self._close_position(self.bar_idx, close_time_ms, exit_px, reason)
@@ -539,7 +754,7 @@ class LiveSimulator:
         if sig.cancel_pending:
             self.queued_entry = None
         if self.pos_side == 0 and sig.entry_side is not None and not sig.cancel_pending:
-            if sig.entry_stop_price is not None or (sig.sl_price is not None and sig.tp_price is not None):
+            if sig.entry_stop_price is not None or (sig.sl_price is not None and (sig.tp_price is not None or sig.tp1_rr is not None)):
                 self.queued_entry = (
                     sig.entry_side,
                     sig.entry_stop_price,
@@ -547,6 +762,10 @@ class LiveSimulator:
                     sig.tp_price,
                     sig.exit_active_on_entry_bar,
                     max(1, sig.entry_cancel_bars),
+                    sig.tp1_rr,
+                    sig.tp2_rr,
+                    sig.tp1_fraction,
+                    sig.require_positive_risk,
                 )
         elif self.pos_side == 1:
             if sig.sl_price is not None:
